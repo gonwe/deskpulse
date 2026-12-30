@@ -351,32 +351,149 @@ public final class DashboardView extends View {
         }
 
         String hm = fmt("%tH:%<tM", now);
-        txt(c, hm, 39, 177, 146, white);
-        float secX = Math.max(326f, Math.min(430f, 39f + p.measureText(hm) + 18f));
-        txt(c, fmt("%tS", now), secX, 118, 53, orange);
-        txt(c, new SimpleDateFormat("MM月dd日 EEEE", Locale.CHINA).format(now), 50, 219, 25, white);
-        rect(c, 48, 236, 529, 1, line);
+        txt(c, hm, 39, 176, 136, white, 302);
+        float hmEnd = 39f + p.measureText(hm);
+        float secX = Math.max(296f, Math.min(354f, hmEnd + 12f));
+        txt(c, fmt("%tS", now), secX, 120, 46, orange, 52);
+        txt(c, new SimpleDateFormat("MM月dd日 EEEE", Locale.CHINA).format(now), 48, 222, 24, white, 354);
 
+        // Subtle vertical divider between Clock and Weather block
+        rect(c, 416, 78, 1, 148, line);
+
+        // Weather block occupying the open space to the right of Clock (x=428..577)
         if (wx == null || wx.optInt("code", -1) < 0) {
-            txt(c, "天气与空气质量等待更新", 49, 294, 20, grey);
-            return;
+            right(c, "等待天气", 577, 145, 19, grey, 145);
+            right(c, "数据更新", 577, 175, 16, grey, 145);
+        } else {
+            int wcode = wx.optInt("code", -1);
+            drawWeatherIcon(c, 460f, 108f, wcode);
+            right(c, wx.optInt("temp") + "°", 577, 126, 48, white, 88);
+            right(c, wxDesc(wcode) + " · " + wx.optString("city", ""), 577, 164, 20, white, 148);
+            right(c, "↑" + wx.optInt("high") + "°  ↓" + wx.optInt("low") + "°", 577, 194, 17, grey, 148);
+            right(c, "体感 " + wx.optInt("feels") + "°", 577, 220, 16, grey, 148);
         }
-        txt(c, wx.optInt("temp") + "°", 47, 292, 48, white);
-        txt(c, wxDesc(wx.optInt("code", -1)) + " · " + wx.optString("city", ""), 152, 285, 22, white, 195);
-        right(c, "↑" + wx.optInt("high") + "° ↓" + wx.optInt("low") + "°  体感 " + wx.optInt("feels") + "°",
-                577, 285, 18, grey, 225);
 
-        // Air Quality compact strip integrated directly below Weather
-        int aqi = wx.optInt("aqi", -1);
+        // Horizontal divider above Air Quality strip
+        rect(c, 48, 244, 529, 1, line);
+
+        // Dedicated Air Quality strip (x=48..577, y=258..330)
+        int aqi = wx != null ? wx.optInt("aqi", -1) : -1;
         int aqiCol = aqi < 0 ? grey : aqi > 80 ? red : aqi > 40 ? orange : green;
         String aqiDesc = aqi < 0 ? "等待更新" : aqi <= 20 ? "优" : aqi <= 40 ? "良" : aqi <= 60 ? "中等" : aqi <= 80 ? "较差" : aqi <= 100 ? "很差" : "极差";
-        rect(c, 48, 309, 4, 15, aqiCol);
-        txt(c, "AQI " + val(aqi, "") + " " + aqiDesc, 60, 322, 16, aqiCol, 185);
-        int pm25 = wx.optInt("pm25", -1);
-        int pm10 = wx.optInt("pm10", -1);
-        int o3 = wx.optInt("o3", -1);
-        right(c, "PM2.5 " + val(pm25, "") + "  PM10 " + val(pm10, "") + "  O₃ " + val(o3, ""),
-                577, 322, 15, grey, 320);
+
+        rect(c, 48, 264, 4, 56, aqiCol);
+        txt(c, "空气质量", 62, 284, 16, white, 86);
+        txt(c, "EU AQI", 62, 314, 14, grey, 86);
+
+        txt(c, val(aqi, ""), 158, 314, 44, aqiCol, 68);
+        txt(c, aqiDesc, 228, 310, 20, aqiCol, 86);
+
+        int pm25 = wx != null ? wx.optInt("pm25", -1) : -1;
+        int pm10 = wx != null ? wx.optInt("pm10", -1) : -1;
+        int o3 = wx != null ? wx.optInt("o3", -1) : -1;
+
+        right(c, "PM2.5", 398, 282, 14, grey, 72);
+        right(c, val(pm25, ""), 398, 314, 22, white, 72);
+
+        right(c, "PM10", 490, 282, 14, grey, 72);
+        right(c, val(pm10, ""), 490, 314, 22, white, 72);
+
+        right(c, "O₃", 577, 282, 14, grey, 72);
+        right(c, val(o3, ""), 577, 314, 22, white, 72);
+    }
+
+    private void drawCloudShape(Canvas c, float cx, float cy, float scale, int col) {
+        iconPaint.setStyle(Paint.Style.FILL);
+        iconPaint.setColor(col);
+        c.drawCircle(cx - 8f * scale, cy + 2f * scale, 7.5f * scale, iconPaint);
+        c.drawCircle(cx + 1f * scale, cy - 3.5f * scale, 9.5f * scale, iconPaint);
+        c.drawCircle(cx + 10.5f * scale, cy + 2f * scale, 7f * scale, iconPaint);
+        tmpRect.set(cx - 9f * scale, cy + 1f * scale, cx + 11f * scale, cy + 9.5f * scale);
+        c.drawRoundRect(tmpRect, 4f * scale, 4f * scale, iconPaint);
+    }
+
+    private void drawWeatherIcon(Canvas c, float cx, float cy, int code) {
+        iconPaint.setStrokeCap(Paint.Cap.ROUND);
+        if (code == 0) {
+            // Clear / Sunny
+            iconPaint.setStyle(Paint.Style.FILL);
+            iconPaint.setColor(orange);
+            c.drawCircle(cx, cy, 9.5f, iconPaint);
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(2.6f);
+            for (int i = 0; i < 8; i++) {
+                double a = i * Math.PI / 4.0;
+                c.drawLine(cx + (float) Math.cos(a) * 13.5f, cy + (float) Math.sin(a) * 13.5f,
+                        cx + (float) Math.cos(a) * 18.5f, cy + (float) Math.sin(a) * 18.5f, iconPaint);
+            }
+            return;
+        }
+        if (code <= 2) {
+            // Partly cloudy: warm sun behind cloud
+            float sx = cx + 9f, sy = cy - 8f;
+            iconPaint.setStyle(Paint.Style.FILL);
+            iconPaint.setColor(orange);
+            c.drawCircle(sx, sy, 7.2f, iconPaint);
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(2.2f);
+            for (int i = 0; i < 6; i++) {
+                double a = -Math.PI * 0.75 + i * Math.PI / 3.0;
+                c.drawLine(sx + (float) Math.cos(a) * 10.2f, sy + (float) Math.sin(a) * 10.2f,
+                        sx + (float) Math.cos(a) * 13.5f, sy + (float) Math.sin(a) * 13.5f, iconPaint);
+            }
+            drawCloudShape(c, cx - 3f, cy + 4f, 1.08f, white);
+            return;
+        }
+        if (code == 3) {
+            // Overcast: layered clouds
+            drawCloudShape(c, cx + 6f, cy - 6f, 0.85f, grey);
+            drawCloudShape(c, cx - 3f, cy + 4f, 1.15f, white);
+            return;
+        }
+        if (code < 50) {
+            // Fog / Mist
+            drawCloudShape(c, cx, cy - 5f, 1.0f, grey);
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(2.4f);
+            iconPaint.setColor(white);
+            c.drawLine(cx - 15f, cy + 10f, cx + 15f, cy + 10f, iconPaint);
+            c.drawLine(cx - 11f, cy + 15.5f, cx + 12f, cy + 15.5f, iconPaint);
+            return;
+        }
+        if (code < 70 || (code >= 80 && code < 85)) {
+            // Rain / Showers
+            drawCloudShape(c, cx, cy - 6f, 1.05f, white);
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(2.5f);
+            iconPaint.setColor(green);
+            c.drawLine(cx - 8f, cy + 9f, cx - 11f, cy + 16.5f, iconPaint);
+            c.drawLine(cx + 0f, cy + 9f, cx - 3f, cy + 16.5f, iconPaint);
+            c.drawLine(cx + 8f, cy + 9f, cx + 5f, cy + 16.5f, iconPaint);
+            return;
+        }
+        if (code < 80 || (code >= 85 && code < 90)) {
+            // Snow
+            drawCloudShape(c, cx, cy - 6f, 1.05f, white);
+            iconPaint.setStyle(Paint.Style.FILL);
+            iconPaint.setColor(white);
+            c.drawCircle(cx - 9f, cy + 12f, 2.3f, iconPaint);
+            c.drawCircle(cx, cy + 15.5f, 2.3f, iconPaint);
+            c.drawCircle(cx + 9f, cy + 12f, 2.3f, iconPaint);
+            return;
+        }
+        // Thunderstorm
+        drawCloudShape(c, cx, cy - 6f, 1.05f, grey);
+        iconPaint.setStyle(Paint.Style.FILL);
+        iconPaint.setColor(orange);
+        tmpPath.reset();
+        tmpPath.moveTo(cx + 1f, cy + 4f);
+        tmpPath.lineTo(cx - 6f, cy + 13.5f);
+        tmpPath.lineTo(cx - 0.5f, cy + 13.5f);
+        tmpPath.lineTo(cx - 3.5f, cy + 21f);
+        tmpPath.lineTo(cx + 6.5f, cy + 10.5f);
+        tmpPath.lineTo(cx + 1f, cy + 10.5f);
+        tmpPath.close();
+        c.drawPath(tmpPath, iconPaint);
     }
 
     private void drawMiddle(Canvas c) {
