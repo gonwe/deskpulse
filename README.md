@@ -19,7 +19,10 @@
   - **USB (ADB)**：自动建立 `adb reverse` 隧道并唤醒拉起仪表盘，自动注入并持久化配对 Token。
   - **手机桌面图标手动打开**：拥有独立桌面入口与自动重连界面，切回桌面或锁屏后再点开即可秒连。
   - **局域网 Wi-Fi 直连**：不依赖无线 ADB，输入电脑局域网 IP + 32 位 Token 即可直接连接。
-- **多主题与多字体切换**：支持「标准 / 护眼 / 夜间」三套显示配色，以及「默认 / EVA / 工控」三套字体风格（手机底部栏、系统托盘、Web 设置页、KDE 插件均可实时联动切换；内嵌字体均采用 SIL OFL 开源协议：Eva-Ming-SC [Source Han Serif Heavy 衍生]、Anton、Chakra Petch、Share Tech Mono）。
+- **多皮肤、多字体与双页定时轮播**：
+  - **4 套面板皮肤**：「极简 / 工控 HMI（工程网格+45°切角）/ EVA NERV（蜂窝背景+警戒斜纹）/ 矩阵终端（CRT 扫描线+终端角标）」。
+  - **3 套完整中英字体**：「默认 / EVA（Anton + Eva-Ming-SC Heavy）/ 工控（Chakra Petch + Share Tech Mono + 站酷庆科黄油体）」，全部采用 SIL OFL 开源协议。
+  - **双页滑动 + 防烧屏定时轮播**：支持左右滑动切换第 1 页（概览）与第 2 页（深度监控），默认每隔 30 分钟自动展示第 2 页 60 秒后返回（可在设置页/CLI 自由调整），并内置 5 分钟 OLED 微位移防烧屏。
 - **双向 PipeWire 虚拟音频**：
   - 手机底部一键开关 `麦克风 IN`（`DeskPulse_Phone_Mic`）与 `扬声器 OUT`（`DeskPulse_Phone_Speaker`）。
 - **KDE Plasma 6 面板插件**：
@@ -63,6 +66,9 @@ deskpulse launch               # 立即唤醒并拉起手机端仪表盘
 deskpulse mode auto            # 切换模式: auto | usb | wifi | off
 deskpulse light 1              # 远程切换显示模式: 0=标准, 1=护眼, 2=夜间
 deskpulse font 1               # 远程切换字体风格: 0=默认, 1=EVA, 2=工控
+deskpulse skin 1               # 远程切换面板皮肤: 0=极简, 1=工控, 2=EVA, 3=矩阵
+deskpulse page 1               # 远程切页: 0=第1页概览, 1=第2页深度监控
+deskpulse rotate 30 60         # 设置每 30 分钟切第2页停留 60 秒（rotate off 关闭）
 deskpulse city 成都            # 搜索城市并更新天气坐标
 deskpulse token rotate         # 轮换 32 位配对 Token
 deskpulse quit                 # 优雅关闭后台服务

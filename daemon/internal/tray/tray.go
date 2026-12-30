@@ -31,6 +31,7 @@ type StatusInfo struct {
 	Battery   int
 	Light     int // 0, 1, 2
 	Font      int // 0=默认, 1=EVA, 2=工控
+	Skin      int // 0=极简, 1=工控, 2=EVA, 3=矩阵
 	Mic       bool
 	Speaker   bool
 }
@@ -41,6 +42,7 @@ type Callbacks struct {
 	SetMode      func(mode string)
 	SetLight     func(light int)
 	SetFont      func(font int)
+	SetSkin      func(skin int)
 	OpenSettings func()
 	Quit         func()
 }
@@ -368,6 +370,11 @@ const (
 	idFontDefault  = 26
 	idFontEVA      = 27
 	idFontInd      = 28
+	idSkinMenu     = 40
+	idSkinMinimal  = 41
+	idSkinInd      = 42
+	idSkinEVA      = 43
+	idSkinMatrix   = 44
 	idSep2         = 30
 	idSettings     = 31
 	idQuit         = 32
@@ -478,6 +485,22 @@ func (h *menuHandler) buildMenu() (uint32, MenuItem) {
 		},
 	})
 
+	skinSub := dbus.MakeVariant(MenuItem{
+		ID: idSkinMenu,
+		Props: map[string]dbus.Variant{
+			"label":            dbus.MakeVariant("面板皮肤"),
+			"enabled":          dbus.MakeVariant(true),
+			"visible":          dbus.MakeVariant(true),
+			"children-display": dbus.MakeVariant("submenu"),
+		},
+		Children: []dbus.Variant{
+			radio(idSkinMinimal, "极简", st.Skin == 0),
+			radio(idSkinInd, "工控 HMI", st.Skin == 1),
+			radio(idSkinEVA, "EVA NERV", st.Skin == 2),
+			radio(idSkinMatrix, "矩阵终端", st.Skin == 3),
+		},
+	})
+
 	root := MenuItem{
 		ID: 0,
 		Props: map[string]dbus.Variant{
@@ -490,6 +513,7 @@ func (h *menuHandler) buildMenu() (uint32, MenuItem) {
 			modeSub,
 			lightSub,
 			fontSub,
+			skinSub,
 			sep(idSep2),
 			action(idSettings, "打开设置与状态面板...", true, "configure"),
 			action(idQuit, "退出 DeskPulse", true, "application-exit"),
@@ -573,6 +597,14 @@ func (h *menuHandler) Event(id int32, eventID string, data dbus.Variant, timesta
 		h.setFont(1)
 	case idFontInd:
 		h.setFont(2)
+	case idSkinMinimal:
+		h.setSkin(0)
+	case idSkinInd:
+		h.setSkin(1)
+	case idSkinEVA:
+		h.setSkin(2)
+	case idSkinMatrix:
+		h.setSkin(3)
 	case idSettings:
 		if h.t.cb.OpenSettings != nil {
 			go h.t.cb.OpenSettings()
@@ -622,6 +654,15 @@ func (h *menuHandler) setFont(v int) {
 	if h.t.cb.SetFont != nil {
 		go func() {
 			h.t.cb.SetFont(v)
+			h.t.Refresh()
+		}()
+	}
+}
+
+func (h *menuHandler) setSkin(v int) {
+	if h.t.cb.SetSkin != nil {
+		go func() {
+			h.t.cb.SetSkin(v)
 			h.t.Refresh()
 		}()
 	}

@@ -31,18 +31,25 @@ type QuotaConfig struct {
 	AntigravityPath string `json:"antigravity_path"` // optional override
 }
 
+type AutoRotateConfig struct {
+	Enabled     bool `json:"enabled"`
+	IntervalMin int  `json:"interval_min"` // minutes on Page 1 before switching to Page 2 (default 30)
+	StaySec     int  `json:"stay_sec"`     // seconds to stay on Page 2 before returning to Page 1 (default 60)
+}
+
 type Config struct {
-	Mode          string        `json:"mode"`           // "auto", "usb", "wifi", "off"
-	DeviceSerial  string        `json:"device_serial"`  // empty = auto-detect first ADB device
-	StreamPort    int           `json:"stream_port"`    // TCP data/audio port (default 15954)
-	ControlPort   int           `json:"control_port"`   // Local HTTP API port for CLI/Plasmoid (default 15955)
-	AllowLAN      bool          `json:"allow_lan"`      // Bind stream port on 0.0.0.0 for direct Wi-Fi
-	Token         string        `json:"token"`          // Shared 32-hex auth token
-	HostLabel     string        `json:"host_label"`     // Optional display label (empty = hostname)
-	NetInterface  string        `json:"net_interface"`  // Empty = auto-detect active non-loopback NIC
-	PingHost      string        `json:"ping_host"`      // Empty = disable ping (default "223.5.5.5")
-	Weather       WeatherConfig `json:"weather"`
-	Quota         QuotaConfig   `json:"quota"`
+	Mode         string           `json:"mode"`          // "auto", "usb", "wifi", "off"
+	DeviceSerial string           `json:"device_serial"` // empty = auto-detect first ADB device
+	StreamPort   int              `json:"stream_port"`   // TCP data/audio port (default 15954)
+	ControlPort  int              `json:"control_port"`  // Local HTTP API port for CLI/Plasmoid (default 15955)
+	AllowLAN     bool             `json:"allow_lan"`     // Bind stream port on 0.0.0.0 for direct Wi-Fi
+	Token        string           `json:"token"`         // Shared 32-hex auth token
+	HostLabel    string           `json:"host_label"`    // Optional display label (empty = hostname)
+	NetInterface string           `json:"net_interface"` // Empty = auto-detect active non-loopback NIC
+	PingHost     string           `json:"ping_host"`     // Empty = disable ping (default "223.5.5.5")
+	Weather      WeatherConfig    `json:"weather"`
+	Quota        QuotaConfig      `json:"quota"`
+	AutoRotate   AutoRotateConfig `json:"auto_rotate"`
 }
 
 type Store struct {
@@ -107,6 +114,11 @@ func Default() Config {
 			Secondary:  "antigravity",
 			RefreshSec: 60,
 		},
+		AutoRotate: AutoRotateConfig{
+			Enabled:     true,
+			IntervalMin: 30,
+			StaySec:     60,
+		},
 	}
 }
 
@@ -127,6 +139,12 @@ func (c *Config) normalize() {
 	}
 	if c.Quota.RefreshSec < 15 {
 		c.Quota.RefreshSec = 60
+	}
+	if c.AutoRotate.IntervalMin < 1 {
+		c.AutoRotate.IntervalMin = 30
+	}
+	if c.AutoRotate.StaySec < 5 {
+		c.AutoRotate.StaySec = 60
 	}
 }
 

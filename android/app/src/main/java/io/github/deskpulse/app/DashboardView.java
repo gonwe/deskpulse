@@ -8,6 +8,7 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.icu.util.ChineseCalendar;
 import android.os.BatteryManager;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import java.text.SimpleDateFormat;
@@ -20,6 +21,8 @@ public final class DashboardView extends View {
     public interface Actions {
         void onCycleLight();
         void onCycleFont();
+        void onCycleSkin();
+        void onPageChanged(int page);
         void onToggleMic();
         void onToggleSpeaker();
         void onOpenSettings();
@@ -33,7 +36,8 @@ public final class DashboardView extends View {
     // Compact bottom-bar icon pill geometry (right-aligned inside x=40..1150)
     private static final int BAR_Y = 499;
     private static final int BAR_H = 38;
-    private static final int BTN_PAGE_X = 736, BTN_PAGE_W = 58;
+    private static final int BTN_PAGE_X = 676, BTN_PAGE_W = 54;
+    private static final int BTN_SKIN_X = 740, BTN_SKIN_W = 54;
     private static final int BTN_CONN_X = 804, BTN_CONN_W = 52;
     private static final int BTN_FONT_X = 866, BTN_FONT_W = 86;
     private static final int BTN_LIGHT_X = 962, BTN_LIGHT_W = 56;
@@ -58,16 +62,31 @@ public final class DashboardView extends View {
     private final Typeface evaMing;
     private final Typeface indDisplay;
     private final Typeface indMono;
-    private final Typeface indCjk = Typeface.create(Typeface.SANS_SERIF, 700, false);
+    private final Typeface indCjk;
     private final int[][] hist = new int[4][60];
     private final int[] diskHist = new int[60];
 
     private int white, grey, line, orange, green, bg, face, red;
     private int light = 1;
     private int fontMode = 0;
+    private int skinMode = 0;
     private int currentPage = 0;
     private float touchDownX = 0f;
     private float touchDownY = 0f;
+
+    // Auto page rotation state
+    private boolean rotateEnabled = true;
+    private int rotateIntervalMin = 30;
+    private int rotateStaySec = 60;
+    private long pageStateSinceMs = SystemClock.elapsedRealtime();
+    private boolean autoShowingPage2 = false;
+    private int autoRemainSec = 0;
+
+    // Gentle OLED anti-burn-in pixel shift offsets (cycles every 5 minutes)
+    private static final float[][] PIXEL_SHIFTS = {
+            {0f, 0f}, {1.5f, 0f}, {1.5f, 1.5f}, {0f, 1.5f},
+            {-1.5f, 1.5f}, {-1.5f, 0f}, {-1.5f, -1.5f}, {0f, -1.5f}
+    };
     private boolean micOn = false;
     private boolean speakerOn = false;
     private boolean connected = false;
@@ -86,6 +105,7 @@ public final class DashboardView extends View {
         this.evaMing = loadAssetFont(context, "fonts/eva_ming_sc.otf", Typeface.create(Typeface.SERIF, 900, false));
         this.indDisplay = loadAssetFont(context, "fonts/industrial_display.ttf", condensedBold);
         this.indMono = loadAssetFont(context, "fonts/industrial_mono.ttf", Typeface.MONOSPACE);
+        this.indCjk = loadAssetFont(context, "fonts/industrial_sc.ttf", Typeface.create(Typeface.SANS_SERIF, 700, false));
         setLight(1);
     }
 
@@ -103,10 +123,33 @@ public final class DashboardView extends View {
         invalidate();
     }
 
+    public void setSkinMode(int index) {
+        if (index < 0 || index > 3) index = 0;
+        skinMode = index;
+        applyPalette();
+        invalidate();
+    }
+
+    public void setPage(int page, boolean notify) {
+        int next = (page >= 0 && page < PAGE_COUNT) ? page : 0;
+        if (next != currentPage) {
+            currentPage = next;
+            autoShowingPage2 = false;
+            pageStateSinceMs = SystemClock.elapsedRealtime();
+            if (notify) actions.onPageChanged(currentPage);
+            invalidate();
+        }
+    }
+
     public void setLight(int index) {
         if (index < 0 || index >= PALETTES.length) index = 1;
         light = index;
-        int[] c = PALETTES[index];
+        applyPalette();
+        invalidate();
+    }
+
+    private void applyPalette() {
+        int[] c = PALETTES[light];
         white = c[0];
         grey = c[1];
         line = c[2];
@@ -115,7 +158,33 @@ public final class DashboardView extends View {
         bg = c[5];
         face = c[6];
         red = c[7];
-        invalidate();
+
+        // Skin-specific color accents (still softened cleanly in 夜间 mode)
+        if (skinMode == 1 && light != 2) {
+            // Industrial HMI steel-slate theme
+            bg = 0xff0d1114;
+            face = 0xff151c22;
+            line = 0xff2a3843;
+            orange = 0xfff5a524;
+            green = 0xff4ad9a5;
+        } else if (skinMode == 2 && light != 2) {
+            // EVA NERV obsidian & amber/crimson console
+            bg = 0xff0b0807;
+            face = 0xff17110e;
+            line = 0xff3b261d;
+            orange = 0xffff911a;
+            green = 0xff4ce699;
+            red = 0xffff453a;
+        } else if (skinMode == 3 && light != 2) {
+            // Matrix phosphor terminal
+            bg = 0xff070c0a;
+            face = 0xff0f1915;
+            line = 0xff1f3c30;
+            white = 0xffdcf7ea;
+            grey = 0xff82b8a0;
+            orange = 0xff4dd6ff;
+            green = 0xff3bf0a2;
+        }
     }
 
     public void setAudioState(boolean mic, boolean speaker) {
@@ -137,6 +206,14 @@ public final class DashboardView extends View {
         this.quota = f.optJSONObject("quota");
         this.top = sys != null ? sys.optJSONArray("top") : null;
         this.connected = true;
+
+        JSONObject rot = f.optJSONObject("rotate");
+        if (rot != null) {
+            this.rotateEnabled = rot.optBoolean("enabled", true);
+            this.rotateIntervalMin = Math.max(1, rot.optInt("interval_min", 30));
+            this.rotateStaySec = Math.max(5, rot.optInt("stay_sec", 60));
+        }
+        tickAutoRotate();
 
         if (sys != null) {
             double ramTot = sys.optDouble("ram_total_gb", 1.0);
@@ -196,7 +273,8 @@ public final class DashboardView extends View {
         }
 
         if (fontMode == 2) {
-            // Industrial Control / HMI / SCADA style: chamfered Chakra Petch numerals + Share Tech Mono telemetry
+            // Industrial Control / HMI / SCADA style:
+            // Chakra Petch Bold numerals + Share Tech Mono telemetry + ZCOOL QingKe HuangYou rectilinear Chinese
             boolean cjk = hasCJK(text);
             if (size >= 30 && !cjk) {
                 p.setTypeface(indDisplay);
@@ -208,9 +286,9 @@ public final class DashboardView extends View {
                 p.setTextSize(size + 1.5f);
             } else {
                 p.setTypeface(indCjk);
-                p.setTextScaleX(0.95f);
-                p.setLetterSpacing(0.04f);
-                p.setTextSize(size + 1f);
+                p.setTextScaleX(0.96f);
+                p.setLetterSpacing(0.03f);
+                p.setTextSize(size + 2f);
             }
             return;
         }
@@ -275,11 +353,174 @@ public final class DashboardView extends View {
         return "雷雨";
     }
 
+    private void tickAutoRotate() {
+        long now = SystemClock.elapsedRealtime();
+        if (!rotateEnabled) {
+            autoShowingPage2 = false;
+            autoRemainSec = 0;
+            return;
+        }
+        long elapsed = now - pageStateSinceMs;
+        if (currentPage == 0) {
+            autoShowingPage2 = false;
+            autoRemainSec = 0;
+            if (elapsed >= rotateIntervalMin * 60_000L) {
+                currentPage = 1;
+                autoShowingPage2 = true;
+                pageStateSinceMs = now;
+                autoRemainSec = rotateStaySec;
+                actions.onPageChanged(currentPage);
+            }
+        } else if (autoShowingPage2) {
+            long remainMs = rotateStaySec * 1000L - elapsed;
+            if (remainMs <= 0) {
+                currentPage = 0;
+                autoShowingPage2 = false;
+                autoRemainSec = 0;
+                pageStateSinceMs = now;
+                actions.onPageChanged(currentPage);
+            } else {
+                autoRemainSec = (int) Math.ceil(remainMs / 1000.0);
+            }
+        }
+    }
+
+    private void drawSkinBackdrop(Canvas c) {
+        c.drawColor(bg);
+        if (skinMode == 1) {
+            // Industrial HMI technical blueprint grid & crosshairs
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(0.8f);
+            iconPaint.setColor((line & 0x00FFFFFF) | 0x45000000);
+            for (int gx = 20; gx < 1200; gx += 32) {
+                c.drawLine(gx, 0, gx, 540, iconPaint);
+            }
+            for (int gy = 18; gy < 540; gy += 32) {
+                c.drawLine(0, gy, 1200, gy, iconPaint);
+            }
+            iconPaint.setStrokeWidth(1.2f);
+            iconPaint.setColor((orange & 0x00FFFFFF) | 0x38000000);
+            for (int gx = 20; gx < 1200; gx += 128) {
+                for (int gy = 18; gy < 540; gy += 128) {
+                    c.drawLine(gx - 4, gy, gx + 4, gy, iconPaint);
+                    c.drawLine(gx, gy - 4, gx, gy + 4, iconPaint);
+                }
+            }
+        } else if (skinMode == 2) {
+            // EVA NERV hexagonal A.T. Field honeycomb backdrop
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(1.0f);
+            iconPaint.setColor((orange & 0x00FFFFFF) | 0x22000000);
+            float r = 26f;
+            float dx = r * 1.5f;
+            float dy = (float) (r * Math.sqrt(3.0));
+            for (int col = -1; col * dx < 1240; col++) {
+                float cx = col * dx;
+                float yOff = (col & 1) == 0 ? 0f : dy / 2f;
+                for (int row = -1; row * dy < 580; row++) {
+                    float cy = row * dy + yOff;
+                    tmpPath.reset();
+                    for (int k = 0; k < 6; k++) {
+                        double a = Math.PI / 3.0 * k;
+                        float px = cx + r * (float) Math.cos(a);
+                        float py = cy + r * (float) Math.sin(a);
+                        if (k == 0) tmpPath.moveTo(px, py);
+                        else tmpPath.lineTo(px, py);
+                    }
+                    tmpPath.close();
+                    c.drawPath(tmpPath, iconPaint);
+                }
+            }
+            // Subtle NERV top & bottom warning hairlines
+            rect(c, 0, 0, 1200, 3, orange);
+            rect(c, 0, 537, 1200, 3, (red & 0x00FFFFFF) | 0xAA000000);
+        } else if (skinMode == 3) {
+            // Matrix CRT horizontal scanlines
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(1f);
+            iconPaint.setColor((green & 0x00FFFFFF) | 0x18000000);
+            for (int gy = 0; gy < 540; gy += 4) {
+                c.drawLine(0, gy, 1200, gy, iconPaint);
+            }
+        }
+    }
+
     private void card(Canvas c, int x, int y, int h, int col) {
         cardW(c, x, y, 270, h, col);
     }
 
     private void cardW(Canvas c, int x, int y, int w, int h, int col) {
+        if (skinMode == 1) {
+            // Industrial HMI: 45-degree chamfered corner plate + technical border + corner ticks
+            float cut = 11f;
+            tmpPath.reset();
+            tmpPath.moveTo(x, y);
+            tmpPath.lineTo(x + w - cut, y);
+            tmpPath.lineTo(x + w, y + cut);
+            tmpPath.lineTo(x + w, y + h);
+            tmpPath.lineTo(x + cut, y + h);
+            tmpPath.lineTo(x, y + h - cut);
+            tmpPath.close();
+            iconPaint.setStyle(Paint.Style.FILL);
+            iconPaint.setColor(face);
+            c.drawPath(tmpPath, iconPaint);
+
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(1.3f);
+            iconPaint.setColor(line);
+            c.drawPath(tmpPath, iconPaint);
+
+            // Top-left accent bar + bright corner bracket
+            rect(c, x, y, 44, 3, col);
+            iconPaint.setColor(col);
+            iconPaint.setStrokeWidth(1.8f);
+            c.drawLine(x, y + 12, x, y, iconPaint);
+            c.drawLine(x + w - 12, y + h, x + w, y + h, iconPaint);
+            c.drawLine(x + w, y + h - 12, x + w, y + h, iconPaint);
+            return;
+        }
+        if (skinMode == 2) {
+            // EVA NERV: sharp console box + hazard stripe accent header
+            rect(c, x, y, w, h, face);
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(1.3f);
+            iconPaint.setColor((col & 0x00FFFFFF) | 0x70000000);
+            c.drawRect(x + 0.5f, y + 0.5f, x + w - 0.5f, y + h - 0.5f, iconPaint);
+
+            // Hazard diagonal stripe accent on top bar
+            rect(c, x, y, 54, 4, col);
+            iconPaint.setStrokeWidth(2f);
+            iconPaint.setColor(bg);
+            for (int sx = x + 6; sx < x + 52; sx += 9) {
+                c.drawLine(sx, y + 4, sx + 4, y, iconPaint);
+            }
+            // Corner notches
+            rect(c, x + w - 10, y, 10, 2, col);
+            rect(c, x, y + h - 2, 10, 2, col);
+            return;
+        }
+        if (skinMode == 3) {
+            // Matrix terminal: dark translucent frame + glowing phosphor bracket corners
+            rect(c, x, y, w, h, face);
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(1f);
+            iconPaint.setColor(line);
+            c.drawRect(x + 0.5f, y + 0.5f, x + w - 0.5f, y + h - 0.5f, iconPaint);
+            iconPaint.setStrokeWidth(2f);
+            iconPaint.setColor(col);
+            float b = 10f;
+            c.drawLine(x, y, x + b, y, iconPaint);
+            c.drawLine(x, y, x, y + b, iconPaint);
+            c.drawLine(x + w - b, y, x + w, y, iconPaint);
+            c.drawLine(x + w, y, x + w, y + b, iconPaint);
+            c.drawLine(x, y + h, x + b, y + h, iconPaint);
+            c.drawLine(x, y + h - b, x, y + h, iconPaint);
+            c.drawLine(x + w - b, y + h, x + w, y + h, iconPaint);
+            c.drawLine(x + w, y + h - b, x + w, y + h, iconPaint);
+            return;
+        }
+
+        // Skin 0: Minimal classic
         rect(c, x, y, w, h, face);
         rect(c, x, y, 38, 3, col);
     }
@@ -297,11 +538,17 @@ public final class DashboardView extends View {
 
     @Override
     protected void onDraw(Canvas c) {
-        c.drawColor(bg);
+        c.save();
         c.scale(getWidth() / 1200f, getHeight() / 540f);
+        drawSkinBackdrop(c);
+
+        // Subtle anti-burn-in pixel shift (rotates every 5 minutes)
+        int shiftIdx = (int) ((SystemClock.elapsedRealtime() / 300_000L) % PIXEL_SHIFTS.length);
+        c.translate(PIXEL_SHIFTS[shiftIdx][0], PIXEL_SHIFTS[shiftIdx][1]);
 
         if (frame == null || sys == null) {
             drawWaitingScreen(c);
+            c.restore();
             return;
         }
 
@@ -314,6 +561,7 @@ public final class DashboardView extends View {
             drawPage2(c);
         }
         drawBottomBar(c);
+        c.restore();
     }
 
     private void drawWaitingScreen(Canvas c) {
@@ -859,7 +1107,11 @@ public final class DashboardView extends View {
 
         String loadStr = fmt("负载 %.2f · %.2f · %.2f",
                 sys.optDouble("load1", 0), sys.optDouble("load5", 0), sys.optDouble("load15", 0));
-        right(c, loadStr + "   ·   " + fmt("%tH:%<tM:%<tS", now), 1150, 41, 16, grey, 420);
+        String rightTop = loadStr + "   ·   " + fmt("%tH:%<tM:%<tS", now);
+        if (autoShowingPage2 && autoRemainSec > 0) {
+            rightTop = autoRemainSec + "s ↩   ·   " + rightTop;
+        }
+        right(c, rightTop, 1150, 41, 16, grey, 500);
 
         // --- Row 1: 3 wide cards (x=40, 417, 794; w=366, y=58, h=274) ---
         drawPerCoreCard(c, 40, 58, 366, 274);
@@ -1113,6 +1365,23 @@ public final class DashboardView extends View {
         c.drawCircle(cx2, cy, currentPage == 1 ? 5.2f : 3.5f, iconPaint);
     }
 
+    private void drawSkinIconButton(Canvas c, int x, int w) {
+        boolean custom = skinMode != 0;
+        drawPillBg(c, x, w, line, custom ? orange : 0);
+        float cx = x + w / 2f;
+        float cy = BAR_Y + BAR_H / 2f;
+        int col = custom ? orange : white;
+        iconPaint.setStyle(Paint.Style.STROKE);
+        iconPaint.setStrokeWidth(1.8f);
+        iconPaint.setColor(col);
+        // 2x2 grid / panel skin icon
+        c.drawRect(cx - 8f, cy - 8f, cx - 1.5f, cy - 1.5f, iconPaint);
+        c.drawRect(cx + 1.5f, cy - 8f, cx + 8f, cy - 1.5f, iconPaint);
+        c.drawRect(cx - 8f, cy + 1.5f, cx - 1.5f, cy + 8f, iconPaint);
+        iconPaint.setStyle(Paint.Style.FILL);
+        c.drawRect(cx + 1.5f, cy + 1.5f, cx + 8f, cy + 8f, iconPaint);
+    }
+
     private void drawBottomBar(Canvas c) {
         int mins = sys.optInt("up", 0) / 60;
         StringBuilder footer = new StringBuilder();
@@ -1125,9 +1394,10 @@ public final class DashboardView extends View {
         if (!nic.isEmpty()) {
             footer.append("   ·   ").append(nic);
         }
-        txt(c, footer.toString(), 47, 523, 15, grey, 668);
+        txt(c, footer.toString(), 47, 523, 15, grey, 610);
 
         drawPageIndicator(c, BTN_PAGE_X, BTN_PAGE_W);
+        drawSkinIconButton(c, BTN_SKIN_X, BTN_SKIN_W);
         drawSettingsIconButton(c, BTN_CONN_X, BTN_CONN_W);
         drawFontIconButton(c, BTN_FONT_X, BTN_FONT_W);
         drawLightIconButton(c, BTN_LIGHT_X, BTN_LIGHT_W);
@@ -1152,12 +1422,8 @@ public final class DashboardView extends View {
         if (frame != null && sys != null
                 && Math.abs(dx) > Math.max(60f, getWidth() * 0.08f)
                 && Math.abs(dx) > Math.abs(dy) * 1.3f) {
-            if (dx < 0) {
-                currentPage = (currentPage + 1) % PAGE_COUNT;
-            } else {
-                currentPage = (currentPage + PAGE_COUNT - 1) % PAGE_COUNT;
-            }
-            invalidate();
+            int next = dx < 0 ? (currentPage + 1) % PAGE_COUNT : (currentPage + PAGE_COUNT - 1) % PAGE_COUNT;
+            setPage(next, true);
             return true;
         }
 
@@ -1176,7 +1442,8 @@ public final class DashboardView extends View {
                 }
             }
             if (y >= 492) {
-                if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) actions.onOpenSettings();
+                if (x >= BTN_SKIN_X && x <= BTN_SKIN_X + BTN_SKIN_W) actions.onCycleSkin();
+                else if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) actions.onOpenSettings();
                 else if (x >= BTN_FONT_X && x <= BTN_FONT_X + BTN_FONT_W) actions.onCycleFont();
                 else if (x >= BTN_LIGHT_X && x <= BTN_LIGHT_X + BTN_LIGHT_W) actions.onCycleLight();
             }
@@ -1184,10 +1451,9 @@ public final class DashboardView extends View {
         }
 
         if (y >= 492) {
-            if (x >= BTN_PAGE_X && x <= BTN_PAGE_X + BTN_PAGE_W) {
-                currentPage = (currentPage + 1) % PAGE_COUNT;
-                invalidate();
-            } else if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) actions.onOpenSettings();
+            if (x >= BTN_PAGE_X && x <= BTN_PAGE_X + BTN_PAGE_W) setPage((currentPage + 1) % PAGE_COUNT, true);
+            else if (x >= BTN_SKIN_X && x <= BTN_SKIN_X + BTN_SKIN_W) actions.onCycleSkin();
+            else if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) actions.onOpenSettings();
             else if (x >= BTN_FONT_X && x <= BTN_FONT_X + BTN_FONT_W) actions.onCycleFont();
             else if (x >= BTN_LIGHT_X && x <= BTN_LIGHT_X + BTN_LIGHT_W) actions.onCycleLight();
             else if (x >= BTN_MIC_X && x <= BTN_MIC_X + BTN_MIC_W) actions.onToggleMic();

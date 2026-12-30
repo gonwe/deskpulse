@@ -183,6 +183,22 @@
         <button data-font="2" onclick="setFont(2)">工控风格</button>
       </div>
     </div>
+    <div>
+      <label style="display:block;margin-bottom:5px">面板皮肤</label>
+      <div class="seg" id="skinSeg">
+        <button data-skin="0" onclick="setSkin(0)">极简</button>
+        <button data-skin="1" onclick="setSkin(1)">工控 HMI</button>
+        <button data-skin="2" onclick="setSkin(2)">EVA NERV</button>
+        <button data-skin="3" onclick="setSkin(3)">矩阵终端</button>
+      </div>
+    </div>
+    <div>
+      <label style="display:block;margin-bottom:5px">当前页面</label>
+      <div class="seg" id="pageSeg">
+        <button data-page="0" onclick="setPage(0)">第 1 页 · 概览</button>
+        <button data-page="1" onclick="setPage(1)">第 2 页 · 深度监控</button>
+      </div>
+    </div>
     <div class="stats">
       <div class="stat"><div class="k">CPU</div><div class="v" id="sCpu">—</div></div>
       <div class="stat"><div class="k">GPU</div><div class="v" id="sGpu">—</div></div>
@@ -275,6 +291,18 @@
       </div>
 
       <div class="field full">
+        <label class="check"><input id="fRotEn" type="checkbox"> 定时自动切页（防止烧屏，周期性展示第 2 页深度监控后自动返回）</label>
+      </div>
+      <div class="field">
+        <label>切换间隔（分钟）</label>
+        <input id="fRotInt" type="number" min="1" max="720" value="30">
+      </div>
+      <div class="field">
+        <label>第 2 页停留时长（秒）</label>
+        <input id="fRotStay" type="number" min="5" max="600" value="60">
+      </div>
+
+      <div class="field full">
         <label class="check"><input id="fLan" type="checkbox"> 允许局域网 Wi-Fi 直连（修改后需重启服务生效）</label>
       </div>
     </div>
@@ -347,6 +375,14 @@ async function refreshStatus() {
     document.querySelectorAll('#fontSeg button').forEach(b => {
       b.classList.toggle('active', Number(b.dataset.font) === font);
     });
+    const skin = d.client ? (d.client.skin || 0) : 0;
+    document.querySelectorAll('#skinSeg button').forEach(b => {
+      b.classList.toggle('active', Number(b.dataset.skin) === skin);
+    });
+    const page = d.client ? (d.client.page || 0) : 0;
+    document.querySelectorAll('#pageSeg button').forEach(b => {
+      b.classList.toggle('active', Number(b.dataset.page) === page);
+    });
 
     if (d.sys) {
       const ct = d.sys.cpu_temp != null ? (' ' + Math.round(d.sys.cpu_temp) + '°') : '';
@@ -414,6 +450,11 @@ async function loadConfig() {
       document.getElementById('fQ2').value = c.quota.secondary || '';
       document.getElementById('fQCmd').value = c.quota.command || '';
     }
+    if (c.auto_rotate) {
+      document.getElementById('fRotEn').checked = !!c.auto_rotate.enabled;
+      document.getElementById('fRotInt').value = c.auto_rotate.interval_min || 30;
+      document.getElementById('fRotStay').value = c.auto_rotate.stay_sec || 60;
+    }
   } catch (e) {
     toast('读取配置失败: ' + e.message);
   }
@@ -439,6 +480,11 @@ async function saveConfig() {
         secondary: document.getElementById('fQ2').value,
         command: document.getElementById('fQCmd').value.trim(),
         refresh_sec: 60,
+      },
+      auto_rotate: {
+        enabled: document.getElementById('fRotEn').checked,
+        interval_min: Math.max(1, parseInt(document.getElementById('fRotInt').value, 10) || 30),
+        stay_sec: Math.max(5, parseInt(document.getElementById('fRotStay').value, 10) || 60),
       }
     });
     toast('设置已保存并立即生效');
@@ -493,6 +539,15 @@ async function setLight(v) {
 async function setFont(v) {
   const names = ['默认', 'EVA 风格', '工控风格'];
   try { await api('POST', '/api/font', { font: v }); toast('已切换字体: ' + names[v]); refreshStatus(); setTimeout(() => refreshPreview(true), 600); }
+  catch (e) { toast('切换失败: ' + e.message); }
+}
+async function setSkin(v) {
+  const names = ['极简', '工控 HMI', 'EVA NERV', '矩阵终端'];
+  try { await api('POST', '/api/skin', { skin: v }); toast('已切换皮肤: ' + names[v]); refreshStatus(); setTimeout(() => refreshPreview(true), 600); }
+  catch (e) { toast('切换失败: ' + e.message); }
+}
+async function setPage(v) {
+  try { await api('POST', '/api/page', { page: v }); toast('已切到第 ' + (v + 1) + ' 页'); refreshStatus(); setTimeout(() => refreshPreview(true), 600); }
   catch (e) { toast('切换失败: ' + e.message); }
 }
 async function rotateToken() {

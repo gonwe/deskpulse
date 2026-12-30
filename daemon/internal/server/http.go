@@ -78,6 +78,8 @@ func (c *ControlServer) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/launch", c.handleLaunch)
 	mux.HandleFunc("/api/light", c.handleLight)
 	mux.HandleFunc("/api/font", c.handleFont)
+	mux.HandleFunc("/api/skin", c.handleSkin)
+	mux.HandleFunc("/api/page", c.handlePage)
 	mux.HandleFunc("/api/preview.png", c.handlePreview)
 	mux.HandleFunc("/api/config", c.handleConfig)
 	mux.HandleFunc("/api/geocode", c.handleGeocode)
@@ -133,6 +135,7 @@ func (c *ControlServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"wx":         c.wx.Get(),
 		"quota":      c.quota.Get(),
 		"weatherCfg": cfg.Weather,
+		"autoRotate": cfg.AutoRotate,
 	})
 }
 
@@ -214,6 +217,46 @@ func (c *ControlServer) handleFont(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "font": body.Font})
 }
 
+func (c *ControlServer) handleSkin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "POST required"})
+		return
+	}
+	var body struct {
+		Skin int `json:"skin"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if body.Skin < 0 || body.Skin > 3 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "skin must be 0..3"})
+		return
+	}
+	c.stream.SetSkin(body.Skin)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "skin": body.Skin})
+}
+
+func (c *ControlServer) handlePage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "POST required"})
+		return
+	}
+	var body struct {
+		Page int `json:"page"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if body.Page < 0 || body.Page > 1 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "page must be 0 or 1"})
+		return
+	}
+	c.stream.SetPage(body.Page)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "page": body.Page})
+}
+
 func (c *ControlServer) handlePreview(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "GET required"})
@@ -245,8 +288,9 @@ func (c *ControlServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 		NetInterface *string               `json:"net_interface"`
 		PingHost     *string               `json:"ping_host"`
 		AllowLAN     *bool                 `json:"allow_lan"`
-		Weather      *config.WeatherConfig `json:"weather"`
-		Quota        *config.QuotaConfig   `json:"quota"`
+		Weather      *config.WeatherConfig    `json:"weather"`
+		Quota        *config.QuotaConfig      `json:"quota"`
+		AutoRotate   *config.AutoRotateConfig `json:"auto_rotate"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
@@ -273,6 +317,9 @@ func (c *ControlServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if patch.Quota != nil {
 			x.Quota = *patch.Quota
+		}
+		if patch.AutoRotate != nil {
+			x.AutoRotate = *patch.AutoRotate
 		}
 	})
 	if err != nil {

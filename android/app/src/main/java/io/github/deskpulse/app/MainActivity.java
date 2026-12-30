@@ -39,6 +39,8 @@ public class MainActivity extends Activity implements DashboardView.Actions {
     private Thread connectorThread;
     private int currentLight = 1;
     private int currentFont = 0;
+    private int currentSkin = 0;
+    private int currentPage = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -55,6 +57,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
         setContentView(view);
         applyLight(config.getLightMode(), false);
         applyFont(config.getFontMode(), false);
+        applySkin(config.getSkinMode(), false);
 
         audio = new AudioBridge(new AudioBridge.Listener() {
             @Override
@@ -197,6 +200,17 @@ public class MainActivity extends Activity implements DashboardView.Actions {
                                 int remoteFont = cmd.optInt("font", currentFont);
                                 runOnUiThread(() -> applyFont(remoteFont, false));
                             }
+                            if (!cmd.isNull("skin")) {
+                                int remoteSkin = cmd.optInt("skin", currentSkin);
+                                runOnUiThread(() -> applySkin(remoteSkin, false));
+                            }
+                            if (!cmd.isNull("page")) {
+                                int remotePage = cmd.optInt("page", currentPage);
+                                runOnUiThread(() -> {
+                                    currentPage = remotePage;
+                                    view.setPage(remotePage, false);
+                                });
+                            }
                         }
                         runOnUiThread(() -> view.updateFrame(data));
 
@@ -231,6 +245,8 @@ public class MainActivity extends Activity implements DashboardView.Actions {
             obj.put("bat", bat);
             obj.put("light", currentLight);
             obj.put("font", currentFont);
+            obj.put("skin", currentSkin);
+            obj.put("page", currentPage);
             OutputStream out = s.getOutputStream();
             out.write((obj.toString() + "\n").getBytes("UTF-8"));
             out.flush();
@@ -274,6 +290,20 @@ public class MainActivity extends Activity implements DashboardView.Actions {
         }
     }
 
+    private void applySkin(int index, boolean notifyDaemon) {
+        if (index < 0 || index > 3) index = 0;
+        currentSkin = index;
+        config.setSkinMode(index);
+        view.setSkinMode(index);
+
+        if (notifyDaemon) {
+            Socket s = statusSocket;
+            if (s != null) {
+                new Thread(() -> sendPhoneReport(s)).start();
+            }
+        }
+    }
+
     @Override
     public void onCycleLight() {
         applyLight((currentLight + 1) % 3, true);
@@ -282,6 +312,20 @@ public class MainActivity extends Activity implements DashboardView.Actions {
     @Override
     public void onCycleFont() {
         applyFont((currentFont + 1) % 3, true);
+    }
+
+    @Override
+    public void onCycleSkin() {
+        applySkin((currentSkin + 1) % 4, true);
+    }
+
+    @Override
+    public void onPageChanged(int page) {
+        currentPage = page;
+        Socket s = statusSocket;
+        if (s != null) {
+            new Thread(() -> sendPhoneReport(s)).start();
+        }
     }
 
     @Override

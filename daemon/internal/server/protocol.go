@@ -25,6 +25,8 @@ type ClientState struct {
 	Battery   int       `json:"battery"`
 	Light     int       `json:"light"`
 	Font      int       `json:"font"`
+	Skin      int       `json:"skin"`
+	Page      int       `json:"page"`
 	Mic       bool      `json:"mic"`
 	Speaker   bool      `json:"speaker"`
 	LastSeen  time.Time `json:"last_seen"`
@@ -36,18 +38,23 @@ type Frame struct {
 	System  metrics.SystemSnapshot   `json:"sys"`
 	Weather *metrics.WeatherSnapshot `json:"wx,omitempty"`
 	Quota   metrics.QuotaSnapshot    `json:"quota"`
+	Rotate  config.AutoRotateConfig  `json:"rotate"`
 	Cmd     *RemoteCmd               `json:"cmd,omitempty"`
 }
 
 type RemoteCmd struct {
 	Light *int `json:"light,omitempty"`
 	Font  *int `json:"font,omitempty"`
+	Skin  *int `json:"skin,omitempty"`
+	Page  *int `json:"page,omitempty"`
 }
 
 type PhoneReport struct {
 	Battery *int  `json:"bat"`
 	Light   *int  `json:"light"`
 	Font    *int  `json:"font"`
+	Skin    *int  `json:"skin"`
+	Page    *int  `json:"page"`
 	Mic     *bool `json:"mic"`
 	Speaker *bool `json:"speaker"`
 }
@@ -66,6 +73,8 @@ type StreamServer struct {
 	clientState  ClientState
 	pendingLight *int
 	pendingFont  *int
+	pendingSkin  *int
+	pendingPage  *int
 	lastFrame    *Frame
 }
 
@@ -155,6 +164,28 @@ func (s *StreamServer) SetFont(mode int) {
 	v := mode
 	s.pendingFont = &v
 	s.clientState.Font = mode
+	s.mu.Unlock()
+}
+
+func (s *StreamServer) SetSkin(mode int) {
+	if mode < 0 || mode > 3 {
+		return
+	}
+	s.mu.Lock()
+	v := mode
+	s.pendingSkin = &v
+	s.clientState.Skin = mode
+	s.mu.Unlock()
+}
+
+func (s *StreamServer) SetPage(page int) {
+	if page < 0 || page > 1 {
+		return
+	}
+	s.mu.Lock()
+	v := page
+	s.pendingPage = &v
+	s.clientState.Page = page
 	s.mu.Unlock()
 }
 
@@ -262,6 +293,12 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 				if rep.Font != nil {
 					s.clientState.Font = *rep.Font
 				}
+				if rep.Skin != nil {
+					s.clientState.Skin = *rep.Skin
+				}
+				if rep.Page != nil {
+					s.clientState.Page = *rep.Page
+				}
 				s.clientState.LastSeen = time.Now()
 				s.mu.Unlock()
 			}
@@ -284,7 +321,7 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 		s.mu.Lock()
 		s.clientState.Route = route
 		s.clientState.LastSeen = time.Now()
-		if s.pendingLight != nil || s.pendingFont != nil {
+		if s.pendingLight != nil || s.pendingFont != nil || s.pendingSkin != nil || s.pendingPage != nil {
 			cmd = &RemoteCmd{}
 			if s.pendingLight != nil {
 				v := *s.pendingLight
@@ -296,6 +333,16 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 				cmd.Font = &v
 				s.pendingFont = nil
 			}
+			if s.pendingSkin != nil {
+				v := *s.pendingSkin
+				cmd.Skin = &v
+				s.pendingSkin = nil
+			}
+			if s.pendingPage != nil {
+				v := *s.pendingPage
+				cmd.Page = &v
+				s.pendingPage = nil
+			}
 		}
 		s.mu.Unlock()
 
@@ -305,6 +352,7 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 			System:  s.sys.Sample(cfg.HostLabel, cfg.NetInterface),
 			Weather: s.wx.Get(),
 			Quota:   s.quota.Get(),
+			Rotate:  cfg.AutoRotate,
 			Cmd:     cmd,
 		}
 

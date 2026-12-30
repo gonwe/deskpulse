@@ -49,6 +49,12 @@ func main() {
 		runLight(os.Args[2:])
 	case "font":
 		runFont(os.Args[2:])
+	case "skin":
+		runSkin(os.Args[2:])
+	case "page":
+		runPage(os.Args[2:])
+	case "rotate":
+		runRotate(os.Args[2:])
 	case "token":
 		runToken(os.Args[2:])
 	case "city":
@@ -79,6 +85,9 @@ Usage:
   deskpulse launch                             Wake phone and launch DeskPulse app via ADB
   deskpulse light <0|1|2>                      Switch display mode (0=标准, 1=护眼, 2=夜间)
   deskpulse font <0|1|2>                       Switch font style (0=默认, 1=EVA, 2=工控)
+  deskpulse skin <0|1|2|3>                     Switch panel skin (0=极简, 1=工控, 2=EVA, 3=矩阵)
+  deskpulse page <0|1>                         Switch phone dashboard page (0=概览, 1=深度监控)
+  deskpulse rotate <off | min sec>             Configure auto page rotation (e.g. rotate 30 60)
   deskpulse token [show|rotate]                Show or rotate pairing token
   deskpulse city <name>                        Search city and update weather coordinates
   deskpulse quit                               Gracefully stop the running daemon
@@ -141,6 +150,7 @@ func runServe(args []string) {
 					Battery:   cl.Battery,
 					Light:     cl.Light,
 					Font:      cl.Font,
+					Skin:      cl.Skin,
 					Mic:       cl.Mic,
 					Speaker:   cl.Speaker,
 				}
@@ -160,6 +170,9 @@ func runServe(args []string) {
 			},
 			SetFont: func(font int) {
 				streamSrv.SetFont(font)
+			},
+			SetSkin: func(skin int) {
+				streamSrv.SetSkin(skin)
 			},
 			OpenSettings: func() {
 				server.OpenSettingsWindow(ctrlSrv.URL())
@@ -242,6 +255,8 @@ func runStatus(args []string) {
 			Battery   int    `json:"battery"`
 			Light     int    `json:"light"`
 			Font      int    `json:"font"`
+			Skin      int    `json:"skin"`
+			Page      int    `json:"page"`
 			Mic       bool   `json:"mic"`
 			Speaker   bool   `json:"speaker"`
 		} `json:"client"`
@@ -262,11 +277,16 @@ func runStatus(args []string) {
 	if st.Client.Font >= 0 && st.Client.Font < len(fonts) {
 		fontName = fonts[st.Client.Font]
 	}
+	skins := []string{"极简", "工控", "EVA", "矩阵"}
+	skinName := "极简"
+	if st.Client.Skin >= 0 && st.Client.Skin < len(skins) {
+		skinName = skins[st.Client.Skin]
+	}
 	fmt.Printf("Mode:      %s\n", st.Mode)
 	fmt.Printf("Connected: %v", st.Client.Connected)
 	if st.Client.Connected {
-		fmt.Printf(" (%s, battery=%d%%, theme=%s, font=%s, mic=%v, speaker=%v)",
-			st.Client.Route, st.Client.Battery, themeName, fontName, st.Client.Mic, st.Client.Speaker)
+		fmt.Printf(" (%s, battery=%d%%, theme=%s, font=%s, skin=%s, page=%d, mic=%v, speaker=%v)",
+			st.Client.Route, st.Client.Battery, themeName, fontName, skinName, st.Client.Page+1, st.Client.Mic, st.Client.Speaker)
 	}
 	fmt.Println()
 	if st.ADB.ActiveModel != "" {
@@ -339,6 +359,72 @@ func runFont(args []string) {
 		os.Exit(1)
 	}
 	fmt.Printf("Font style set to %d\n", v)
+}
+
+func runSkin(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "Usage: deskpulse skin <0|1|2|3>")
+		os.Exit(2)
+	}
+	v, err := strconv.Atoi(args[0])
+	if err != nil || v < 0 || v > 3 {
+		fmt.Fprintln(os.Stderr, "Skin must be 0 (极简), 1 (工控), 2 (EVA), or 3 (矩阵)")
+		os.Exit(2)
+	}
+	if _, err := apiRequest(http.MethodPost, "/api/skin", map[string]int{"skin": v}); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Panel skin set to %d\n", v)
+}
+
+func runPage(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "Usage: deskpulse page <0|1>")
+		os.Exit(2)
+	}
+	v, err := strconv.Atoi(args[0])
+	if err != nil || v < 0 || v > 1 {
+		fmt.Fprintln(os.Stderr, "Page must be 0 or 1")
+		os.Exit(2)
+	}
+	if _, err := apiRequest(http.MethodPost, "/api/page", map[string]int{"page": v}); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Page set to %d\n", v+1)
+}
+
+func runRotate(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "Usage: deskpulse rotate <off | interval_min stay_sec>")
+		os.Exit(2)
+	}
+	var rot config.AutoRotateConfig
+	if args[0] == "off" {
+		rot = config.AutoRotateConfig{Enabled: false, IntervalMin: 30, StaySec: 60}
+	} else {
+		iv, err1 := strconv.Atoi(args[0])
+		st := 60
+		var err2 error
+		if len(args) >= 2 {
+			st, err2 = strconv.Atoi(args[1])
+		}
+		if err1 != nil || err2 != nil || iv < 1 || st < 5 {
+			fmt.Fprintln(os.Stderr, "Usage: deskpulse rotate <off | interval_min(>=1) stay_sec(>=5)>")
+			os.Exit(2)
+		}
+		rot = config.AutoRotateConfig{Enabled: true, IntervalMin: iv, StaySec: st}
+	}
+	if _, err := apiRequest(http.MethodPost, "/api/config", map[string]any{"auto_rotate": rot}); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed: %v\n", err)
+		os.Exit(1)
+	}
+	if rot.Enabled {
+		fmt.Printf("Auto-rotate enabled: every %d min -> Page 2 for %d sec\n", rot.IntervalMin, rot.StaySec)
+	} else {
+		fmt.Println("Auto-rotate disabled")
+	}
 }
 
 func runToken(args []string) {
