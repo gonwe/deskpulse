@@ -6,6 +6,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.icu.util.ChineseCalendar;
 import android.os.BatteryManager;
 import android.view.MotionEvent;
 import android.view.View;
@@ -323,6 +324,35 @@ public final class DashboardView extends View {
         drawLightIconButton(c, BTN_LIGHT_X, BTN_LIGHT_W);
     }
 
+    private static final String[] LUNAR_MONTHS = {"正", "二", "三", "四", "五", "六", "七", "八", "九", "十", "冬", "腊"};
+    private static final String[] LUNAR_NUMS = {"一", "二", "三", "四", "五", "六", "七", "八", "九", "十"};
+
+    private static String lunarDate(Date now) {
+        try {
+            ChineseCalendar cc = new ChineseCalendar();
+            cc.setTime(now);
+            int m = cc.get(ChineseCalendar.MONTH);
+            boolean leap = cc.get(ChineseCalendar.IS_LEAP_MONTH) != 0;
+            int d = cc.get(ChineseCalendar.DAY_OF_MONTH);
+            String mStr = (leap ? "闰" : "") + LUNAR_MONTHS[Math.max(0, Math.min(11, m))] + "月";
+            String dStr;
+            if (d <= 10) {
+                dStr = "初" + LUNAR_NUMS[d - 1];
+            } else if (d < 20) {
+                dStr = "十" + LUNAR_NUMS[d - 11];
+            } else if (d == 20) {
+                dStr = "二十";
+            } else if (d < 30) {
+                dStr = "廿" + LUNAR_NUMS[d - 21];
+            } else {
+                dStr = "三十";
+            }
+            return mStr + dStr;
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
     private void drawClock(Canvas c) {
         Date now = new Date();
         int bat = batteryPercent();
@@ -355,7 +385,14 @@ public final class DashboardView extends View {
         float hmEnd = 39f + p.measureText(hm);
         float secX = Math.max(296f, Math.min(354f, hmEnd + 12f));
         txt(c, fmt("%tS", now), secX, 120, 46, orange, 52);
-        txt(c, new SimpleDateFormat("MM月dd日 EEEE", Locale.CHINA).format(now), 48, 222, 24, white, 354);
+
+        String dateStr = new SimpleDateFormat("MM月dd日 EEEE", Locale.CHINA).format(now);
+        String lunar = lunarDate(now);
+        txt(c, dateStr, 48, 222, 23, white, 220);
+        if (!lunar.isEmpty()) {
+            float lunarX = 48f + p.measureText(dateStr) + 14f;
+            txt(c, "农历" + lunar, lunarX, 222, 19, grey, Math.max(60f, 404f - lunarX));
+        }
 
         // Subtle vertical divider between Clock and Weather block
         rect(c, 416, 78, 1, 148, line);
@@ -366,11 +403,10 @@ public final class DashboardView extends View {
             right(c, "数据更新", 577, 175, 16, grey, 145);
         } else {
             int wcode = wx.optInt("code", -1);
-            drawWeatherIcon(c, 460f, 108f, wcode);
-            right(c, wx.optInt("temp") + "°", 577, 126, 48, white, 88);
-            right(c, wxDesc(wcode) + " · " + wx.optString("city", ""), 577, 164, 20, white, 148);
-            right(c, "↑" + wx.optInt("high") + "°  ↓" + wx.optInt("low") + "°", 577, 194, 17, grey, 148);
-            right(c, "体感 " + wx.optInt("feels") + "°", 577, 220, 16, grey, 148);
+            drawWeatherIcon(c, 460f, 114f, wcode);
+            right(c, wx.optInt("temp") + "°", 577, 134, 52, white, 88);
+            right(c, wxDesc(wcode) + " · " + wx.optString("city", ""), 577, 178, 22, white, 148);
+            right(c, "↑" + wx.optInt("high") + "°  ↓" + wx.optInt("low") + "°", 577, 218, 19, grey, 148);
         }
 
         // Horizontal divider above Air Quality strip
