@@ -30,6 +30,8 @@ type ClientState struct {
 	Skin       int       `json:"skin"`
 	Page       int       `json:"page"`
 	Mic        bool      `json:"mic"`
+	MicGain    float64   `json:"mic_gain"`
+	MicLevelDB int       `json:"mic_level_db"`
 	Speaker    bool      `json:"speaker"`
 	CamActive  bool      `json:"cam_active"`
 	CamFacing  string    `json:"cam_facing"`
@@ -252,6 +254,8 @@ func (s *StreamServer) ClientState() ClientState {
 	st := s.clientState
 	st.Connected = len(s.statusConns) > 0
 	st.Mic = s.audio.MicActive()
+	st.MicGain = s.audio.MicGain()
+	st.MicLevelDB = s.audio.MicLevelDB()
 	st.Speaker = s.audio.SpeakerActive()
 	camSt := s.cam.Status()
 	st.CamActive = camSt.Active

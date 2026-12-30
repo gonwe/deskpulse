@@ -93,12 +93,22 @@ public final class AudioBridge {
             if (input) {
                 int minBuf = AudioRecord.getMinBufferSize(
                         48000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                // VOICE_RECOGNITION uses far-field dictation tuning instead of near-field handset VoIP attenuation
                 record = new AudioRecord(
-                        MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                        MediaRecorder.AudioSource.VOICE_RECOGNITION,
                         48000,
                         AudioFormat.CHANNEL_IN_MONO,
                         AudioFormat.ENCODING_PCM_16BIT,
                         Math.max(9600, minBuf));
+                if (record.getState() != AudioRecord.STATE_INITIALIZED) {
+                    record.release();
+                    record = new AudioRecord(
+                            MediaRecorder.AudioSource.MIC,
+                            48000,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                            Math.max(9600, minBuf));
+                }
                 record.startRecording();
                 while (micOn && workers[idx] == Thread.currentThread()) {
                     int n = record.read(buf, 0, 960);

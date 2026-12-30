@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gonwe/deskpulse/daemon/internal/adb"
+	"github.com/gonwe/deskpulse/daemon/internal/audio"
 	"github.com/gonwe/deskpulse/daemon/internal/camera"
 	"github.com/gonwe/deskpulse/daemon/internal/config"
 	"github.com/gonwe/deskpulse/daemon/internal/control"
@@ -28,6 +29,7 @@ type ControlServer struct {
 	sys     *metrics.SystemCollector
 	wx      *metrics.WeatherCollector
 	quota   *metrics.QuotaCollector
+	audio   *audio.Bridge
 	cam     *camera.Bridge
 	desktop *control.Desktop
 	onQuit  func()
@@ -40,6 +42,7 @@ func NewControlServer(
 	sys *metrics.SystemCollector,
 	wx *metrics.WeatherCollector,
 	quota *metrics.QuotaCollector,
+	audioBridge *audio.Bridge,
 	cam *camera.Bridge,
 	desktop *control.Desktop,
 	onQuit func(),
@@ -51,6 +54,7 @@ func NewControlServer(
 		sys:     sys,
 		wx:      wx,
 		quota:   quota,
+		audio:   audioBridge,
 		cam:     cam,
 		desktop: desktop,
 		onQuit:  onQuit,
@@ -377,6 +381,7 @@ func (c *ControlServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 		AutoRotate    *config.AutoRotateConfig    `json:"auto_rotate"`
 		NightSchedule *config.NightScheduleConfig `json:"night_schedule"`
 		CameraDevice  *string                     `json:"camera_device"`
+		MicGain       *float64                    `json:"mic_gain"`
 		Macros        *[]config.MacroButton       `json:"macros"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
@@ -414,6 +419,9 @@ func (c *ControlServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 		if patch.CameraDevice != nil {
 			x.CameraDevice = *patch.CameraDevice
 		}
+		if patch.MicGain != nil {
+			x.MicGain = *patch.MicGain
+		}
 		if patch.Macros != nil {
 			x.Macros = *patch.Macros
 		}
@@ -421,6 +429,9 @@ func (c *ControlServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"ok": false, "error": err.Error()})
 		return
+	}
+	if patch.MicGain != nil && c.audio != nil {
+		c.audio.SetMicGain(cfg.MicGain)
 	}
 	if patch.Weather != nil {
 		c.wx.TriggerRefresh()

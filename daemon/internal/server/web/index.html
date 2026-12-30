@@ -154,6 +154,10 @@
       <span>快捷控制</span>
       <span id="audioBadge" style="color:var(--muted);font-weight:500;text-transform:none">麦克风 关 · 扬声器 关</span>
     </div>
+    <div class="row" style="align-items:center;justify-content:space-between">
+      <label style="margin:0">麦克风增益（含防爆音限幅）：<strong id="micGainVal" class="mono">2.5x</strong></label>
+      <input id="micGainRange" type="range" min="0.5" max="6.0" step="0.1" value="2.5" style="flex:1;max-width:260px;accent-color:var(--accent)" oninput="onMicGainInput(this.value)" onchange="applyMicGain(this.value)">
+    </div>
     <div class="row">
       <button class="primary" style="flex:1" onclick="launchPhone()">唤醒 / 启动手机仪表盘 (ADB)</button>
       <button class="danger" onclick="quitDaemon()">退出服务</button>
@@ -398,9 +402,15 @@ async function refreshStatus() {
       sub.textContent = n > 0 ? ('检测到 ' + n + ' 台 ADB 设备 · 点击唤醒') : '等待手机接入 USB 或局域网连接';
     }
 
+    const micOn = !!(d.client && d.client.mic);
+    const micDb = (d.client && d.client.mic_level_db != null && micOn) ? (' (' + d.client.mic_level_db + ' dBFS)') : '';
     document.getElementById('audioBadge').textContent =
-      '麦克风 ' + (d.client && d.client.mic ? '开' : '关') +
+      '麦克风 ' + (micOn ? ('开' + micDb) : '关') +
       ' · 扬声器 ' + (d.client && d.client.speaker ? '开' : '关');
+    if (d.client && d.client.mic_gain && !window._draggingGain) {
+      document.getElementById('micGainRange').value = d.client.mic_gain;
+      document.getElementById('micGainVal').textContent = Number(d.client.mic_gain).toFixed(1) + 'x';
+    }
 
     document.querySelectorAll('#modeSeg button').forEach(b => {
       b.classList.toggle('active', b.dataset.mode === d.mode);
@@ -632,6 +642,19 @@ async function toggleCamera() {
 async function switchCameraFacing(facing) {
   try { await api('POST', '/api/camera', { on: true, facing }); toast('切换至' + (facing === 'back' ? '后置主摄' : '前置镜头')); setTimeout(refreshStatus, 900); }
   catch (e) { toast('切换镜头失败: ' + e.message); }
+}
+function onMicGainInput(val) {
+  window._draggingGain = true;
+  document.getElementById('micGainVal').textContent = Number(val).toFixed(1) + 'x';
+}
+async function applyMicGain(val) {
+  window._draggingGain = false;
+  try {
+    await api('POST', '/api/config', { mic_gain: parseFloat(val) });
+    toast('麦克风增益已设为 ' + Number(val).toFixed(1) + 'x');
+  } catch (e) {
+    toast('设置增益失败: ' + e.message);
+  }
 }
 async function rotateToken() {
   if (!confirm('轮换 Token 后，通过局域网连接的手机需要重新填写新 Token，确定继续？')) return;

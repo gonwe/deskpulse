@@ -60,6 +60,7 @@ type Config struct {
 	NetInterface  string              `json:"net_interface"`  // Empty = auto-detect active non-loopback NIC
 	PingHost      string              `json:"ping_host"`      // Empty = disable ping (default "223.5.5.5")
 	CameraDevice  string              `json:"camera_device"`  // Optional /dev/videoX override for v4l2loopback
+	MicGain       float64             `json:"mic_gain"`       // Software mic gain multiplier (0.5..6.0, default 2.5)
 	Weather       WeatherConfig       `json:"weather"`
 	Quota         QuotaConfig         `json:"quota"`
 	AutoRotate    AutoRotateConfig    `json:"auto_rotate"`
@@ -117,6 +118,7 @@ func Default() Config {
 		AllowLAN:    true,
 		Token:       GenerateToken(),
 		PingHost:    "223.5.5.5",
+		MicGain:     2.5,
 		Weather: WeatherConfig{
 			Enabled: true,
 			City:    "成都",
@@ -175,6 +177,9 @@ func (c *Config) normalize() {
 	}
 	if c.NightSchedule.DayLight < 0 || c.NightSchedule.DayLight > 1 {
 		c.NightSchedule.DayLight = 1
+	}
+	if c.MicGain < 0.5 || c.MicGain > 6.0 {
+		c.MicGain = 2.5
 	}
 }
 

@@ -59,6 +59,8 @@ func main() {
 		runPreset(os.Args[2:])
 	case "camera", "cam":
 		runCamera(os.Args[2:])
+	case "mic-gain":
+		runMicGain(os.Args[2:])
 	case "rotate":
 		runRotate(os.Args[2:])
 	case "token":
@@ -95,6 +97,7 @@ Usage:
   deskpulse page <0|1|2>                       Switch phone page (0=概览, 1=深度监控, 2=桌面中控)
   deskpulse preset <minimal|industrial|eva|matrix>  Apply one-click skin+font+theme preset
   deskpulse camera <on|off|front|back>         Control phone camera stream / virtual webcam
+  deskpulse mic-gain <0.5..6.0>                Set software microphone gain boost (default 2.5)
   deskpulse rotate <off | min sec>             Configure auto page rotation (e.g. rotate 30 60)
   deskpulse token [show|rotate]                Show or rotate pairing token
   deskpulse city <name>                        Search city and update weather coordinates
@@ -126,7 +129,7 @@ func runServe(args []string) {
 	quotaCol := metrics.NewQuotaCollector()
 	quotaCol.Start(ctx, func() config.QuotaConfig { return store.Get().Quota })
 
-	audioBridge := audio.NewBridge()
+	audioBridge := audio.NewBridge(store.Get().MicGain)
 	camBridge := camera.NewBridge()
 	desktop := control.NewDesktop(store)
 	desktop.Start(ctx)
@@ -137,7 +140,7 @@ func runServe(args []string) {
 		log.Fatalf("start stream server: %v", err)
 	}
 
-	ctrlSrv := server.NewControlServer(store, streamSrv, adbMgr, sysCol, wxCol, quotaCol, camBridge, desktop, stop)
+	ctrlSrv := server.NewControlServer(store, streamSrv, adbMgr, sysCol, wxCol, quotaCol, audioBridge, camBridge, desktop, stop)
 	if err := ctrlSrv.Start(ctx); err != nil {
 		log.Fatalf("start control API: %v", err)
 	}
@@ -445,6 +448,23 @@ func runCamera(args []string) {
 		os.Exit(1)
 	}
 	fmt.Printf("Camera command sent: %s\n", args[0])
+}
+
+func runMicGain(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "Usage: deskpulse mic-gain <0.5..6.0>")
+		os.Exit(2)
+	}
+	v, err := strconv.ParseFloat(args[0], 64)
+	if err != nil || v < 0.5 || v > 6.0 {
+		fmt.Fprintln(os.Stderr, "Mic gain must be between 0.5 and 6.0 (default 2.5)")
+		os.Exit(2)
+	}
+	if _, err := apiRequest(http.MethodPost, "/api/config", map[string]any{"mic_gain": v}); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Mic gain set to %.1fx\n", v)
 }
 
 func runNightScheduler(ctx context.Context, store *config.Store, streamSrv *server.StreamServer) {
