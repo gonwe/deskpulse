@@ -33,11 +33,13 @@ public final class DashboardView extends View {
     // Compact bottom-bar icon pill geometry (right-aligned inside x=40..1150)
     private static final int BAR_Y = 499;
     private static final int BAR_H = 38;
+    private static final int BTN_PAGE_X = 736, BTN_PAGE_W = 58;
     private static final int BTN_CONN_X = 804, BTN_CONN_W = 52;
     private static final int BTN_FONT_X = 866, BTN_FONT_W = 86;
     private static final int BTN_LIGHT_X = 962, BTN_LIGHT_W = 56;
     private static final int BTN_MIC_X = 1028, BTN_MIC_W = 56;
     private static final int BTN_SPK_X = 1094, BTN_SPK_W = 56;
+    private static final int PAGE_COUNT = 2;
     private static final int[][] PALETTES = {
             // white, grey, line, orange, green, bg, face, red
             {0xfff4f3eb, 0xffa8b2b2, 0xff343b3d, 0xffff9a3c, 0xff62dfbf, 0xff101415, 0xff191f21, 0xffff694e},
@@ -58,10 +60,14 @@ public final class DashboardView extends View {
     private final Typeface indMono;
     private final Typeface indCjk = Typeface.create(Typeface.SANS_SERIF, 700, false);
     private final int[][] hist = new int[4][60];
+    private final int[] diskHist = new int[60];
 
     private int white, grey, line, orange, green, bg, face, red;
     private int light = 1;
     private int fontMode = 0;
+    private int currentPage = 0;
+    private float touchDownX = 0f;
+    private float touchDownY = 0f;
     private boolean micOn = false;
     private boolean speakerOn = false;
     private boolean connected = false;
@@ -146,6 +152,10 @@ public final class DashboardView extends View {
                 System.arraycopy(h, 1, h, 0, 59);
                 h[59] = vals[i];
             }
+            int diskIoTotal = Math.max(0, (int) Math.round(
+                    sys.optDouble("disk_read_bps", 0) + sys.optDouble("disk_write_bps", 0)));
+            System.arraycopy(diskHist, 1, diskHist, 0, 59);
+            diskHist[59] = diskIoTotal;
         }
         invalidate();
     }
@@ -266,8 +276,17 @@ public final class DashboardView extends View {
     }
 
     private void card(Canvas c, int x, int y, int h, int col) {
-        rect(c, x, y, 270, h, face);
+        cardW(c, x, y, 270, h, col);
+    }
+
+    private void cardW(Canvas c, int x, int y, int w, int h, int col) {
+        rect(c, x, y, w, h, face);
         rect(c, x, y, 38, 3, col);
+    }
+
+    private static String formatMB(double mb) {
+        if (mb >= 1024.0) return fmt("%.1f GB", mb / 1024.0);
+        return Math.round(mb) + " MB";
     }
 
     private int batteryPercent() {
@@ -286,10 +305,14 @@ public final class DashboardView extends View {
             return;
         }
 
-        drawClock(c);
-        drawMiddle(c);
-        drawProcesses(c);
-        drawStats(c);
+        if (currentPage == 0) {
+            drawClock(c);
+            drawMiddle(c);
+            drawProcesses(c);
+            drawStats(c);
+        } else {
+            drawPage2(c);
+        }
         drawBottomBar(c);
     }
 
@@ -388,10 +411,10 @@ public final class DashboardView extends View {
 
         String dateStr = new SimpleDateFormat("MM月dd日 EEEE", Locale.CHINA).format(now);
         String lunar = lunarDate(now);
-        txt(c, dateStr, 48, 222, 23, white, 220);
+        txt(c, dateStr, 48, 222, 23, white, 235);
         if (!lunar.isEmpty()) {
             float lunarX = 48f + p.measureText(dateStr) + 14f;
-            txt(c, "农历" + lunar, lunarX, 222, 19, grey, Math.max(60f, 404f - lunarX));
+            txt(c, lunar, lunarX, 222, 19, grey, Math.max(60f, 404f - lunarX));
         }
 
         // Subtle vertical divider between Clock and Weather block
@@ -824,6 +847,272 @@ public final class DashboardView extends View {
         }
     }
 
+    private void drawPage2(Canvas c) {
+        Date now = new Date();
+        int bat = batteryPercent();
+        for (int i = 0; i < 4; i++) rect(c, 48 + 7 * i, 25, 4, 18, orange);
+        String host = sys.optString("host", "DESKPULSE").toUpperCase(Locale.ROOT);
+        txt(c, host, 86, 41, 18, white, 175);
+        txt(c, "深度监控", 270, 41, 17, orange, 100);
+        String routeLabel = connected ? frame.optString("route", "USB") : "重连中";
+        txt(c, routeLabel + (bat >= 0 ? (" · " + bat + "%") : ""), 380, 41, 16, connected ? green : orange, 130);
+
+        String loadStr = fmt("负载 %.2f · %.2f · %.2f",
+                sys.optDouble("load1", 0), sys.optDouble("load5", 0), sys.optDouble("load15", 0));
+        right(c, loadStr + "   ·   " + fmt("%tH:%<tM:%<tS", now), 1150, 41, 16, grey, 420);
+
+        // --- Row 1: 3 wide cards (x=40, 417, 794; w=366, y=58, h=274) ---
+        drawPerCoreCard(c, 40, 58, 366, 274);
+        drawTopMemCard(c, 417, 58, 366, 274);
+        drawGpuThermalCard(c, 794, 58, 366, 274);
+
+        // --- Row 2: 3 compact cards (x=40, 417, 794; w=366, y=343, h=151) ---
+        drawDiskIOCard(c, 40, 343, 366, 151);
+        drawMemSwapCard(c, 417, 343, 366, 151);
+        drawNetDetailCard(c, 794, 343, 366, 151);
+    }
+
+    private void drawPerCoreCard(Canvas c, int x, int y, int w, int h) {
+        cardW(c, x, y, w, h, orange);
+        txt(c, "CPU 逐核负载", x + 16, y + 31, 18, white, 160);
+        int freq = sys.optInt("cpu_freq_mhz", 0);
+        String freqTag = freq >= 1000 ? fmt("%.2f GHz", freq / 1000.0) : (freq > 0 ? (freq + " MHz") : "");
+        if (!freqTag.isEmpty()) {
+            right(c, freqTag, x + w - 16, y + 31, 16, orange, 110);
+        }
+
+        int threads = sys.optInt("threads", 0);
+        int active = sys.optInt("cpu_active_cores", 0);
+        int total = sys.optInt("cpu_total_cores", 0);
+        txt(c, "活跃 " + active + "/" + total + " 核", x + 16, y + 55, 14, grey, 150);
+        if (threads > 0) {
+            right(c, "线程 " + threads, x + w - 16, y + 55, 14, grey, 120);
+        }
+        rect(c, x + 16, y + 66, w - 32, 1, line);
+
+        JSONArray cores = sys.optJSONArray("cpu_per_core");
+        if (cores == null || cores.length() == 0) {
+            txt(c, "等待逐核数据", x + 16, y + 108, 16, grey);
+            return;
+        }
+        int n = Math.min(cores.length(), 16);
+        int cols = n <= 8 ? 1 : 2;
+        int rows = (n + cols - 1) / cols;
+        float colW = (w - 32f - (cols - 1) * 14f) / cols;
+        float rowH = Math.min(31f, (h - 82f) / Math.max(1, rows));
+
+        for (int i = 0; i < n; i++) {
+            int colIdx = i / rows;
+            int rowIdx = i % rows;
+            float cx = x + 16 + colIdx * (colW + 14f);
+            float cy = y + 84 + rowIdx * rowH;
+            int pct = Math.max(0, Math.min(100, cores.optInt(i, 0)));
+            int barCol = pct >= 85 ? red : pct >= 50 ? orange : pct >= 5 ? green : line;
+
+            txt(c, fmt("C%02d", i), cx, cy + 5, 13, pct >= 5 ? white : grey, 32);
+            float barX = cx + 36;
+            float barW = colW - 76;
+            rect(c, barX, cy - 5, barW, 10, line);
+            if (pct > 0) {
+                rect(c, barX, cy - 5, Math.max(2f, barW * pct / 100f), 10, barCol);
+            }
+            right(c, pct + "%", cx + colW, cy + 5, 13, pct >= 5 ? white : grey, 36);
+        }
+    }
+
+    private void drawTopMemCard(Canvas c, int x, int y, int w, int h) {
+        cardW(c, x, y, w, h, green);
+        txt(c, "内存占用排行", x + 16, y + 31, 18, white, 160);
+        double ramUsed = sys.optDouble("ram_used_gb", 0);
+        double ramTot = sys.optDouble("ram_total_gb", 1);
+        int ramPct = ramTot > 0 ? (int) Math.round(100.0 * ramUsed / ramTot) : 0;
+        right(c, ramPct + "% · " + fmt("%.1fG", ramUsed), x + w - 16, y + 31, 16, green, 140);
+        rect(c, x + 16, y + 44, w - 32, 1, line);
+
+        JSONArray memTop = sys.optJSONArray("top_mem");
+        if (memTop == null || memTop.length() == 0) {
+            txt(c, "等待内存进程数据", x + 16, y + 92, 16, grey);
+            return;
+        }
+        int count = Math.min(memTop.length(), 8);
+        for (int i = 0; i < count; i++) {
+            JSONObject row = memTop.optJSONObject(i);
+            if (row == null) continue;
+            int ry = y + 71 + 27 * i;
+            txt(c, "0" + (i + 1), x + 16, ry, 14, i < 3 ? green : grey, 24);
+            String name = row.optString("name", "");
+            applyFont(16, name);
+            int end = p.breakText(name, true, 210f, null);
+            txt(c, end < name.length() ? name.substring(0, end) + "…" : name, x + 46, ry, 16, white, 215);
+            right(c, formatMB(row.optDouble("mem_mb", 0)), x + w - 16, ry, 15, grey, 86);
+        }
+    }
+
+    private void drawGpuThermalCard(Canvas c, int x, int y, int w, int h) {
+        cardW(c, x, y, w, h, orange);
+        String gName = sys.optString("gpu_name", "GPU 详情");
+        txt(c, gName, x + 16, y + 31, 17, white, 250);
+        String pstate = sys.optString("gpu_pstate", "");
+        if (!pstate.isEmpty()) {
+            right(c, pstate, x + w - 16, y + 31, 15, orange, 60);
+        }
+
+        // VRAM bar
+        double vUsed = sys.optDouble("gpu_mem_used_gb", -1);
+        double vTot = sys.optDouble("gpu_mem_total_gb", -1);
+        if (vTot > 0 && vUsed >= 0) {
+            int vPct = (int) Math.round(100.0 * vUsed / vTot);
+            txt(c, fmt("显存  %.1f / %.1f GB", vUsed, vTot), x + 16, y + 58, 15, grey, 230);
+            right(c, vPct + "%", x + w - 16, y + 58, 15, vPct >= 85 ? red : orange, 60);
+            rect(c, x + 16, y + 68, w - 32, 9, line);
+            rect(c, x + 16, y + 68, Math.max(2f, (w - 32f) * Math.min(100, vPct) / 100f), 9, orange);
+        } else {
+            txt(c, "显存信息暂不可用", x + 16, y + 62, 15, grey);
+        }
+
+        // GPU clocks & fan
+        StringBuilder gInfo = new StringBuilder();
+        if (!sys.isNull("gpu_clock_mhz")) {
+            gInfo.append("核心 ").append(sys.optInt("gpu_clock_mhz")).append(" MHz");
+        }
+        if (!sys.isNull("gpu_mem_clock_mhz")) {
+            if (gInfo.length() > 0) gInfo.append("  ·  ");
+            gInfo.append("显存 ").append(sys.optInt("gpu_mem_clock_mhz")).append(" MHz");
+        }
+        if (gInfo.length() > 0) {
+            txt(c, gInfo.toString(), x + 16, y + 101, 14, white, w - 32);
+        }
+        StringBuilder gSub = new StringBuilder();
+        if (!sys.isNull("gpu_fan_pct")) {
+            gSub.append("风扇 ").append(sys.optInt("gpu_fan_pct")).append("%");
+        }
+        if (!sys.isNull("gpu_power")) {
+            if (gSub.length() > 0) gSub.append("  ·  ");
+            gSub.append("功耗 ").append(Math.round(sys.optDouble("gpu_power"))).append(" W");
+        }
+        if (gSub.length() > 0) {
+            txt(c, gSub.toString(), x + 16, y + 123, 14, grey, w - 32);
+        }
+
+        rect(c, x + 16, y + 138, w - 32, 1, line);
+        txt(c, "温度传感器", x + 16, y + 162, 15, white, 150);
+
+        // Combine CPU + GPU + hardware sensors into a clean 2-column grid (up to 6 items)
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        java.util.List<Integer> temps = new java.util.ArrayList<>();
+        if (!sys.isNull("cpu_temp")) {
+            labels.add("CPU");
+            temps.add((int) Math.round(sys.optDouble("cpu_temp")));
+        }
+        if (!sys.isNull("gpu_temp")) {
+            labels.add("GPU");
+            temps.add((int) Math.round(sys.optDouble("gpu_temp")));
+        }
+        JSONArray sensors = sys.optJSONArray("sensors");
+        if (sensors != null) {
+            for (int i = 0; i < sensors.length() && labels.size() < 6; i++) {
+                JSONObject s = sensors.optJSONObject(i);
+                if (s != null) {
+                    labels.add(s.optString("label", "传感器"));
+                    temps.add((int) Math.round(s.optDouble("temp", 0)));
+                }
+            }
+        }
+        float colW = (w - 32f - 16f) / 2f;
+        for (int i = 0; i < labels.size(); i++) {
+            int colIdx = i % 2;
+            int rowIdx = i / 2;
+            float sx = x + 16 + colIdx * (colW + 16f);
+            float sy = y + 191 + rowIdx * 30f;
+            int t = temps.get(i);
+            int tCol = t >= 85 ? red : t >= 65 ? orange : green;
+            txt(c, labels.get(i), sx, sy, 15, grey, colW - 56);
+            right(c, t + "°C", sx + colW, sy, 16, tCol, 56);
+        }
+    }
+
+    private void drawDiskIOCard(Canvas c, int x, int y, int w, int h) {
+        cardW(c, x, y, w, h, orange);
+        txt(c, "磁盘 I/O", x + 16, y + 31, 18, orange, 110);
+        double rBps = sys.optDouble("disk_read_bps", 0);
+        double wBps = sys.optDouble("disk_write_bps", 0);
+        right(c, "读 " + rate(rBps) + "  写 " + rate(wBps), x + w - 16, y + 31, 14, grey, 225);
+
+        txt(c, rate(rBps + wBps), x + 16, y + 76, 36, white, 220);
+        right(c, "已用 " + sys.optInt("disk", 0) + "%", x + w - 16, y + 73, 15, grey, 110);
+
+        for (int j = 0; j < 3; j++) rect(c, x + 16, y + 95 + j * 19, w - 32, 1, line);
+        int max = 1024;
+        for (int z : diskHist) max = Math.max(max, z);
+        float step = (w - 32f) / 60f;
+        for (int k = 0; k < 60; k++) {
+            float bh = Math.max(1f, 41f * diskHist[k] / max);
+            rect(c, x + 16 + k * step, y + 136 - bh, Math.max(2f, step - 1.5f), bh, orange);
+        }
+    }
+
+    private void drawMemSwapCard(Canvas c, int x, int y, int w, int h) {
+        cardW(c, x, y, w, h, green);
+        txt(c, "内存 & Swap", x + 16, y + 31, 18, green, 150);
+        double cached = sys.optDouble("ram_cached_gb", 0);
+        right(c, fmt("缓存 %.1f GB", cached), x + w - 16, y + 31, 15, grey, 140);
+
+        double ramUsed = sys.optDouble("ram_used_gb", 0);
+        double ramTot = sys.optDouble("ram_total_gb", 0);
+        double ramAvail = Math.max(0, ramTot - ramUsed);
+        txt(c, fmt("已用 %.1f GB", ramUsed), x + 16, y + 68, 22, white, 165);
+        right(c, fmt("可用 %.1f GB", ramAvail), x + w - 16, y + 68, 17, grey, 150);
+
+        double swUsed = sys.optDouble("swap_used_gb", 0);
+        double swTot = sys.optDouble("swap_total_gb", 0);
+        int swPct = swTot > 0 ? (int) Math.round(100.0 * swUsed / swTot) : 0;
+        String swStr = swTot > 0 ? fmt("Swap %.1f / %.1f GB", swUsed, swTot) : "未启用 Swap";
+        txt(c, swStr, x + 16, y + 105, 15, grey, 240);
+        right(c, swPct + "%", x + w - 16, y + 105, 15, swPct >= 60 ? orange : green, 60);
+
+        int segs = 44;
+        float swStep = (w - 32f) / segs;
+        for (int i = 0; i < segs; i++) {
+            rect(c, x + 16 + i * swStep, y + 118, Math.max(2f, swStep - 2f), 16,
+                    (i * (100f / segs) < swPct) ? (swPct >= 60 ? orange : green) : line);
+        }
+    }
+
+    private void drawNetDetailCard(Canvas c, int x, int y, int w, int h) {
+        cardW(c, x, y, w, h, green);
+        txt(c, "网络 & 连接", x + 16, y + 31, 18, green, 150);
+        right(c, sys.optString("net_iface", "—"), x + w - 16, y + 31, 15, grey, 140);
+
+        String ip = sys.optString("local_ip", "");
+        txt(c, ip.isEmpty() ? "未分配 IP" : ip, x + 16, y + 73, 27, white, 225);
+        int tcp = sys.optInt("tcp_conns", 0);
+        right(c, "TCP " + tcp, x + w - 16, y + 71, 16, green, 95);
+
+        rect(c, x + 16, y + 90, w - 32, 1, line);
+        double rxTot = sys.optDouble("net_rx_total_gb", 0);
+        double txTot = sys.optDouble("net_tx_total_gb", 0);
+        txt(c, "累计 ↓ " + formatGB(rxTot) + "   ↑ " + formatGB(txTot), x + 16, y + 116, 15, white, w - 32);
+
+        int pingMs = sys.isNull("ping_ms") ? -1 : sys.optInt("ping_ms");
+        txt(c, "实时 ↓ " + rate(sys.optDouble("net_down_bps", 0)) + "   ↑ " + rate(sys.optDouble("net_up_bps", 0)),
+                x + 16, y + 139, 14, grey, 240);
+        if (pingMs >= 0) {
+            right(c, pingMs + " ms", x + w - 16, y + 139, 14, pingMs > 120 ? orange : green, 80);
+        }
+    }
+
+    private void drawPageIndicator(Canvas c, int x, int w) {
+        drawPillBg(c, x, w, line, 0);
+        float cy = BAR_Y + BAR_H / 2f;
+        float cx1 = x + w * 0.34f;
+        float cx2 = x + w * 0.66f;
+        iconPaint.setStyle(Paint.Style.FILL);
+        iconPaint.setColor(currentPage == 0 ? orange : grey);
+        c.drawCircle(cx1, cy, currentPage == 0 ? 5.2f : 3.5f, iconPaint);
+        iconPaint.setColor(currentPage == 1 ? orange : grey);
+        c.drawCircle(cx2, cy, currentPage == 1 ? 5.2f : 3.5f, iconPaint);
+    }
+
     private void drawBottomBar(Canvas c) {
         int mins = sys.optInt("up", 0) / 60;
         StringBuilder footer = new StringBuilder();
@@ -836,8 +1125,9 @@ public final class DashboardView extends View {
         if (!nic.isEmpty()) {
             footer.append("   ·   ").append(nic);
         }
-        txt(c, footer.toString(), 47, 523, 15, grey, 735);
+        txt(c, footer.toString(), 47, 523, 15, grey, 668);
 
+        drawPageIndicator(c, BTN_PAGE_X, BTN_PAGE_W);
         drawSettingsIconButton(c, BTN_CONN_X, BTN_CONN_W);
         drawFontIconButton(c, BTN_FONT_X, BTN_FONT_W);
         drawLightIconButton(c, BTN_LIGHT_X, BTN_LIGHT_W);
@@ -847,9 +1137,30 @@ public final class DashboardView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        if (e.getAction() == MotionEvent.ACTION_DOWN) {
+            touchDownX = e.getX();
+            touchDownY = e.getY();
+            return true;
+        }
         if (e.getAction() != MotionEvent.ACTION_UP) {
             return true;
         }
+
+        // Horizontal swipe switches between Page 1 (Overview) and Page 2 (Deep Dive)
+        float dx = e.getX() - touchDownX;
+        float dy = e.getY() - touchDownY;
+        if (frame != null && sys != null
+                && Math.abs(dx) > Math.max(60f, getWidth() * 0.08f)
+                && Math.abs(dx) > Math.abs(dy) * 1.3f) {
+            if (dx < 0) {
+                currentPage = (currentPage + 1) % PAGE_COUNT;
+            } else {
+                currentPage = (currentPage + PAGE_COUNT - 1) % PAGE_COUNT;
+            }
+            invalidate();
+            return true;
+        }
+
         float x = e.getX() * 1200f / Math.max(1, getWidth());
         float y = e.getY() * 540f / Math.max(1, getHeight());
 
@@ -873,7 +1184,10 @@ public final class DashboardView extends View {
         }
 
         if (y >= 492) {
-            if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) actions.onOpenSettings();
+            if (x >= BTN_PAGE_X && x <= BTN_PAGE_X + BTN_PAGE_W) {
+                currentPage = (currentPage + 1) % PAGE_COUNT;
+                invalidate();
+            } else if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) actions.onOpenSettings();
             else if (x >= BTN_FONT_X && x <= BTN_FONT_X + BTN_FONT_W) actions.onCycleFont();
             else if (x >= BTN_LIGHT_X && x <= BTN_LIGHT_X + BTN_LIGHT_W) actions.onCycleLight();
             else if (x >= BTN_MIC_X && x <= BTN_MIC_X + BTN_MIC_W) actions.onToggleMic();
