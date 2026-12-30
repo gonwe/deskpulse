@@ -44,6 +44,15 @@ type NightScheduleConfig struct {
 	DayLight int    `json:"day_light"` // 0=标准, 1=护眼
 }
 
+type NotifyConfig struct {
+	Enabled    bool     `json:"enabled"`     // Forward KDE / desktop notifications to phone
+	Sound      bool     `json:"sound"`       // Gentle chime + haptic alert on phone
+	DisplaySec int      `json:"display_sec"` // Heads-up banner display duration in seconds (3..30)
+	MinUrgency int      `json:"min_urgency"` // 0=all, 1=normal+, 2=critical only
+	RespectDND bool     `json:"respect_dnd"` // Pause forwarding when KDE Do Not Disturb is active
+	IgnoreApps []string `json:"ignore_apps"` // App names/substrings to ignore
+}
+
 type MacroButton struct {
 	Label   string `json:"label"`
 	Command string `json:"command"`
@@ -65,6 +74,7 @@ type Config struct {
 	Quota         QuotaConfig         `json:"quota"`
 	AutoRotate    AutoRotateConfig    `json:"auto_rotate"`
 	NightSchedule NightScheduleConfig `json:"night_schedule"`
+	Notify        NotifyConfig        `json:"notify"`
 	Macros        []MacroButton       `json:"macros,omitempty"`
 }
 
@@ -142,6 +152,13 @@ func Default() Config {
 			End:      "07:30",
 			DayLight: 1,
 		},
+		Notify: NotifyConfig{
+			Enabled:    true,
+			Sound:      true,
+			DisplaySec: 8,
+			MinUrgency: 0,
+			RespectDND: true,
+		},
 	}
 }
 
@@ -180,6 +197,12 @@ func (c *Config) normalize() {
 	}
 	if c.MicGain < 0.5 || c.MicGain > 6.0 {
 		c.MicGain = 2.5
+	}
+	if c.Notify.DisplaySec < 3 || c.Notify.DisplaySec > 30 {
+		c.Notify.DisplaySec = 8
+	}
+	if c.Notify.MinUrgency < 0 || c.Notify.MinUrgency > 2 {
+		c.Notify.MinUrgency = 0
 	}
 }
 

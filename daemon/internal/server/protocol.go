@@ -18,6 +18,7 @@ import (
 	"github.com/gonwe/deskpulse/daemon/internal/config"
 	"github.com/gonwe/deskpulse/daemon/internal/control"
 	"github.com/gonwe/deskpulse/daemon/internal/metrics"
+	"github.com/gonwe/deskpulse/daemon/internal/notify"
 )
 
 type ClientState struct {
@@ -39,17 +40,25 @@ type ClientState struct {
 	LastSeen   time.Time `json:"last_seen"`
 }
 
+type NotifyFrameCfg struct {
+	Enabled    bool `json:"enabled"`
+	Sound      bool `json:"sound"`
+	DisplaySec int  `json:"display_sec"`
+}
+
 type Frame struct {
-	Version int                      `json:"v"`
-	Route   string                   `json:"route"`
-	System  metrics.SystemSnapshot   `json:"sys"`
-	Weather *metrics.WeatherSnapshot `json:"wx,omitempty"`
-	Quota   metrics.QuotaSnapshot    `json:"quota"`
-	Media   control.MediaState       `json:"media"`
-	Camera  camera.Status            `json:"cam"`
-	Rotate  config.AutoRotateConfig  `json:"rotate"`
-	Macros  []string                 `json:"macros,omitempty"`
-	Cmd     *RemoteCmd               `json:"cmd,omitempty"`
+	Version       int                      `json:"v"`
+	Route         string                   `json:"route"`
+	System        metrics.SystemSnapshot   `json:"sys"`
+	Weather       *metrics.WeatherSnapshot `json:"wx,omitempty"`
+	Quota         metrics.QuotaSnapshot    `json:"quota"`
+	Media         control.MediaState       `json:"media"`
+	Camera        camera.Status            `json:"cam"`
+	Rotate        config.AutoRotateConfig  `json:"rotate"`
+	NotifyCfg     NotifyFrameCfg           `json:"notify_cfg"`
+	Notifications []notify.Item            `json:"notifications,omitempty"`
+	Macros        []string                 `json:"macros,omitempty"`
+	Cmd           *RemoteCmd               `json:"cmd,omitempty"`
 }
 
 type RemoteCmd struct {
@@ -80,11 +89,12 @@ type StreamServer struct {
 	audio   *audio.Bridge
 	cam     *camera.Bridge
 	desktop *control.Desktop
+	notif   *notify.Watcher
 	adbMgr  *adb.Manager
 
 	mu               sync.RWMutex
 	listener         net.Listener
-	statusConns      map[net.Conn]struct{}
+	statusConns      map[net.Conn]chan struct{}
 	clientState      ClientState
 	pendingLight     *int
 	pendingFont      *int
@@ -103,6 +113,7 @@ func NewStreamServer(
 	audioBridge *audio.Bridge,
 	camBridge *camera.Bridge,
 	desktop *control.Desktop,
+	notif *notify.Watcher,
 	adbMgr *adb.Manager,
 ) *StreamServer {
 	return &StreamServer{
@@ -113,9 +124,23 @@ func NewStreamServer(
 		audio:       audioBridge,
 		cam:         camBridge,
 		desktop:     desktop,
+		notif:       notif,
 		adbMgr:      adbMgr,
-		statusConns: make(map[net.Conn]struct{}),
+		statusConns: make(map[net.Conn]chan struct{}),
 		clientState: ClientState{Battery: -1, Light: 1, CamFacing: "front"},
+	}
+}
+
+// WakePush triggers an immediate frame push to all connected phone clients
+// (used so KDE notifications appear on the phone in <50ms instead of waiting 1s).
+func (s *StreamServer) WakePush() {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, ch := range s.statusConns {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
 	}
 }
 
@@ -325,8 +350,9 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 	remoteHost, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
 	isLoopback := remoteHost == "127.0.0.1" || remoteHost == "::1"
 
+	wakeCh := make(chan struct{}, 1)
 	s.mu.Lock()
-	s.statusConns[conn] = struct{}{}
+	s.statusConns[conn] = wakeCh
 	s.clientState.RemoteIP = remoteHost
 	s.clientState.LastSeen = time.Now()
 	s.mu.Unlock()
@@ -374,8 +400,12 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 				}
 				s.clientState.LastSeen = time.Now()
 				s.mu.Unlock()
-				if rep.Action != "" && s.desktop != nil {
-					go s.desktop.Execute(rep.Action)
+				if rep.Action != "" {
+					if rep.Action == "clear_notifications" && s.notif != nil {
+						s.notif.Clear()
+					} else if s.desktop != nil {
+						go s.desktop.Execute(rep.Action)
+					}
 				}
 			}
 		}
@@ -441,6 +471,11 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 			mediaSt = s.desktop.State()
 		}
 
+		var notifs []notify.Item
+		if s.notif != nil && cfg.Notify.Enabled {
+			notifs = s.notif.Recent(10)
+		}
+
 		frame := Frame{
 			Version: 2,
 			Route:   route,
@@ -450,8 +485,14 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 			Media:   mediaSt,
 			Camera:  s.cam.Status(),
 			Rotate:  cfg.AutoRotate,
-			Macros:  macroLabels,
-			Cmd:     cmd,
+			NotifyCfg: NotifyFrameCfg{
+				Enabled:    cfg.Notify.Enabled,
+				Sound:      cfg.Notify.Sound,
+				DisplaySec: cfg.Notify.DisplaySec,
+			},
+			Notifications: notifs,
+			Macros:        macroLabels,
+			Cmd:           cmd,
 		}
 
 		s.mu.Lock()
@@ -480,6 +521,10 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 			return
 		case <-done:
 			return
+		case <-wakeCh:
+			if err := sendTick(); err != nil {
+				return
+			}
 		case <-ticker.C:
 			if err := sendTick(); err != nil {
 				return

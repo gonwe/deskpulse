@@ -223,6 +223,48 @@
 
   <div class="card">
     <div class="card-title">
+      <span>KDE 桌面通知提醒</span>
+      <span id="notifBadge" style="color:var(--muted);font-weight:500;text-transform:none">监听中</span>
+    </div>
+    <div class="grid">
+      <div class="field full">
+        <label class="check"><input id="fNotifEn" type="checkbox"> 开启 KDE 桌面通知转发（微信 / 邮件 / 系统弹窗实时提醒到手机）</label>
+      </div>
+      <div class="field">
+        <label class="check"><input id="fNotifSound" type="checkbox"> 手机轻提示音与震动（夜间模式自动静音）</label>
+      </div>
+      <div class="field">
+        <label class="check"><input id="fNotifDnd" type="checkbox"> 遵循 KDE 勿扰模式（勿扰时暂停转发）</label>
+      </div>
+      <div class="field">
+        <label>横幅停留时长（秒）</label>
+        <input id="fNotifSec" type="number" min="3" max="30" value="8">
+      </div>
+      <div class="field">
+        <label>最低转发级别</label>
+        <select id="fNotifUrg">
+          <option value="0">全部通知</option>
+          <option value="1">普通及紧急</option>
+          <option value="2">仅紧急通知</option>
+        </select>
+      </div>
+      <div class="field full">
+        <label>忽略应用列表（逗号分隔，例如 Spotify, Screenshot）</label>
+        <input id="fNotifIgnore" type="text" placeholder="留空则转发全部应用（已自动过滤音量/亮度 OSD）">
+      </div>
+    </div>
+    <div class="row" style="justify-content:space-between">
+      <div class="row">
+        <button class="sm" onclick="sendTestNotif()">发送测试通知</button>
+        <button class="sm" onclick="clearNotifs()">清空记录</button>
+      </div>
+      <button class="sm primary" onclick="saveConfig()">保存通知设置</button>
+    </div>
+    <div class="pair-box" id="notifList" style="max-height:132px;overflow:auto;font-size:12px;color:var(--muted)">暂无最近通知</div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
       <span>手机虚拟摄像头</span>
       <span id="camBadge" style="color:var(--muted);font-weight:500;text-transform:none">待机中</span>
     </div>
@@ -432,6 +474,33 @@ async function refreshStatus() {
       b.classList.toggle('active', Number(b.dataset.page) === page);
     });
 
+    // Notifications status & recent list
+    const nCfg = d.notify || {};
+    document.getElementById('notifBadge').textContent = !nCfg.enabled
+      ? '已关闭'
+      : (d.notifyReady ? 'D-Bus 监听中' : '等待会话总线');
+    const nBox = document.getElementById('notifList');
+    const nItems = d.notifications || [];
+    if (!nItems.length) {
+      nBox.textContent = '暂无最近通知（KDE 弹出通知后会实时同步到手机）';
+    } else {
+      nBox.innerHTML = '';
+      nItems.slice(0, 6).forEach(it => {
+        const row = document.createElement('div');
+        row.className = 'pair-line';
+        const t = it.ts ? new Date(it.ts * 1000).toTimeString().slice(0, 5) : '';
+        const left = document.createElement('span');
+        left.textContent = '[' + (it.app || '桌面') + '] ' + (it.summary || '') + (it.body ? (' — ' + it.body) : '');
+        const right = document.createElement('span');
+        right.className = 'mono';
+        right.style.color = 'var(--muted)';
+        right.textContent = t;
+        row.appendChild(left);
+        row.appendChild(right);
+        nBox.appendChild(row);
+      });
+    }
+
     // Camera live state & preview box
     const cam = d.camera || {};
     const camOn = !!cam.active;
@@ -529,6 +598,14 @@ async function loadConfig() {
       document.getElementById('fNightStart').value = c.night_schedule.start || '22:00';
       document.getElementById('fNightEnd').value = c.night_schedule.end || '07:30';
     }
+    if (c.notify) {
+      document.getElementById('fNotifEn').checked = !!c.notify.enabled;
+      document.getElementById('fNotifSound').checked = !!c.notify.sound;
+      document.getElementById('fNotifDnd').checked = !!c.notify.respect_dnd;
+      document.getElementById('fNotifSec').value = c.notify.display_sec || 8;
+      document.getElementById('fNotifUrg').value = String(c.notify.min_urgency || 0);
+      document.getElementById('fNotifIgnore').value = (c.notify.ignore_apps || []).join(', ');
+    }
   } catch (e) {
     toast('读取配置失败: ' + e.message);
   }
@@ -565,6 +642,14 @@ async function saveConfig() {
         start: document.getElementById('fNightStart').value.trim() || '22:00',
         end: document.getElementById('fNightEnd').value.trim() || '07:30',
         day_light: 1,
+      },
+      notify: {
+        enabled: document.getElementById('fNotifEn').checked,
+        sound: document.getElementById('fNotifSound').checked,
+        respect_dnd: document.getElementById('fNotifDnd').checked,
+        display_sec: Math.max(3, Math.min(30, parseInt(document.getElementById('fNotifSec').value, 10) || 8)),
+        min_urgency: parseInt(document.getElementById('fNotifUrg').value, 10) || 0,
+        ignore_apps: document.getElementById('fNotifIgnore').value.split(',').map(s => s.trim()).filter(Boolean),
       }
     });
     toast('设置已保存并立即生效');
@@ -654,6 +739,24 @@ async function applyMicGain(val) {
     toast('麦克风增益已设为 ' + Number(val).toFixed(1) + 'x');
   } catch (e) {
     toast('设置增益失败: ' + e.message);
+  }
+}
+async function sendTestNotif() {
+  try {
+    await api('POST', '/api/notify/test', {});
+    toast('已发送测试通知到手机');
+    setTimeout(refreshStatus, 250);
+  } catch (e) {
+    toast('发送测试通知失败: ' + e.message);
+  }
+}
+async function clearNotifs() {
+  try {
+    await api('POST', '/api/notify/clear');
+    toast('已清空通知记录');
+    refreshStatus();
+  } catch (e) {
+    toast('清空失败: ' + e.message);
   }
 }
 async function rotateToken() {

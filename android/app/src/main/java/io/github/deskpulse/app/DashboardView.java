@@ -26,6 +26,7 @@ public final class DashboardView extends View {
         void onToggleCamera();
         void onSwitchCameraFacing();
         void onDesktopAction(String action);
+        void onNewNotification(int urgency, boolean soundEnabled);
         void onToggleMic();
         void onToggleSpeaker();
         void onOpenSettings();
@@ -41,6 +42,7 @@ public final class DashboardView extends View {
     // Compact bottom-bar icon pill geometry (right-aligned inside x=40..1150)
     private static final int BAR_Y = 499;
     private static final int BAR_H = 38;
+    private static final int BTN_NOTIF_X = 622, BTN_NOTIF_W = 46;
     private static final int BTN_PAGE_X = 676, BTN_PAGE_W = 56;
     private static final int BTN_SKIN_X = 740, BTN_SKIN_W = 46;
     private static final int BTN_CONN_X = 794, BTN_CONN_W = 46;
@@ -114,6 +116,17 @@ public final class DashboardView extends View {
     private JSONObject camStatus;
     private JSONArray top;
     private JSONArray macros;
+
+    // KDE Desktop Notification heads-up banner & history drawer state
+    private JSONArray notifications;
+    private JSONObject activeNotif;
+    private long notifStartMs = 0L;
+    private long notifUntilMs = 0L;
+    private long lastSeenNotifId = -1L;
+    private int unreadNotifCount = 0;
+    private boolean notifDrawerOpen = false;
+    private boolean notifSound = true;
+    private int notifDisplaySec = 8;
 
     public DashboardView(Context context, Actions actions) {
         super(context);
@@ -250,6 +263,45 @@ public final class DashboardView extends View {
         this.top = sys != null ? sys.optJSONArray("top") : null;
         this.macros = f.optJSONArray("macros");
         this.connected = true;
+
+        JSONObject nCfg = f.optJSONObject("notify_cfg");
+        if (nCfg != null) {
+            this.notifSound = nCfg.optBoolean("sound", true);
+            this.notifDisplaySec = Math.max(3, Math.min(30, nCfg.optInt("display_sec", 8)));
+        }
+        JSONArray nArr = f.optJSONArray("notifications");
+        this.notifications = nArr;
+        if (nArr != null && nArr.length() > 0) {
+            JSONObject newest = nArr.optJSONObject(0);
+            if (newest != null) {
+                long newestId = newest.optLong("id", 0L);
+                long nowSec = System.currentTimeMillis() / 1000L;
+                long ts = newest.optLong("ts", 0L);
+                if (lastSeenNotifId < 0L) {
+                    lastSeenNotifId = newestId;
+                    // On fresh connect, only pop if the notification arrived in the last 6 seconds
+                    if (newestId > 0L && ts > 0L && Math.abs(nowSec - ts) <= 6L) {
+                        triggerNotificationBanner(newest, 1);
+                    }
+                } else if (newestId > lastSeenNotifId) {
+                    int delta = 0;
+                    for (int i = 0; i < nArr.length(); i++) {
+                        JSONObject item = nArr.optJSONObject(i);
+                        if (item != null && item.optLong("id", 0L) > lastSeenNotifId) {
+                            delta++;
+                        }
+                    }
+                    lastSeenNotifId = newestId;
+                    triggerNotificationBanner(newest, Math.max(1, delta));
+                }
+            }
+        } else {
+            unreadNotifCount = 0;
+            activeNotif = null;
+            if (lastSeenNotifId < 0L) {
+                lastSeenNotifId = 0L;
+            }
+        }
 
         JSONObject rot = f.optJSONObject("rotate");
         if (rot != null) {
@@ -628,8 +680,218 @@ public final class DashboardView extends View {
         }
 
         drawBottomBar(c);
+        if (notifDrawerOpen) {
+            drawNotificationDrawer(c);
+        }
+        drawNotificationBanner(c);
         drawFloatingToast(c);
         c.restore();
+    }
+
+    private void triggerNotificationBanner(JSONObject item, int newCount) {
+        if (item == null) return;
+        if (!notifDrawerOpen) {
+            unreadNotifCount = Math.min(99, unreadNotifCount + newCount);
+            activeNotif = item;
+            notifStartMs = SystemClock.elapsedRealtime();
+            notifUntilMs = notifStartMs + notifDisplaySec * 1000L;
+        }
+        int urgency = item.optInt("urgency", 1);
+        actions.onNewNotification(urgency, notifSound);
+    }
+
+    private String formatNotifTime(long tsSec) {
+        if (tsSec <= 0L) return "";
+        return new SimpleDateFormat("HH:mm", Locale.US).format(new Date(tsSec * 1000L));
+    }
+
+    private String ellipsizeText(String s, float maxWidth, float size) {
+        if (s == null || s.isEmpty()) return "";
+        applyFont(size, s);
+        if (p.measureText(s) <= maxWidth) return s;
+        int lo = 0, hi = s.length();
+        while (lo < hi) {
+            int mid = (lo + hi + 1) / 2;
+            if (p.measureText(s.substring(0, mid) + "…") <= maxWidth) lo = mid;
+            else hi = mid - 1;
+        }
+        return s.substring(0, Math.max(1, lo)) + "…";
+    }
+
+    private String[] wrapTwoLines(String s, float maxWidth, float size) {
+        if (s == null || s.isEmpty()) return new String[]{"", ""};
+        applyFont(size, s);
+        if (p.measureText(s) <= maxWidth) return new String[]{s, ""};
+        int lo = 0, hi = s.length();
+        while (lo < hi) {
+            int mid = (lo + hi + 1) / 2;
+            if (p.measureText(s.substring(0, mid)) <= maxWidth) lo = mid;
+            else hi = mid - 1;
+        }
+        int split = Math.max(1, lo);
+        String line1 = s.substring(0, split).trim();
+        String rest = s.substring(split).trim();
+        String line2 = ellipsizeText(rest, maxWidth, size);
+        return new String[]{line1, line2};
+    }
+
+    private void drawBellIcon(Canvas c, float cx, float cy, float scale, int col) {
+        iconPaint.setStyle(Paint.Style.STROKE);
+        iconPaint.setStrokeWidth(1.9f * scale);
+        iconPaint.setStrokeCap(Paint.Cap.ROUND);
+        iconPaint.setStrokeJoin(Paint.Join.ROUND);
+        iconPaint.setColor(col);
+
+        tmpPath.reset();
+        tmpPath.moveTo(cx - 6.5f * scale, cy + 4.5f * scale);
+        tmpPath.lineTo(cx - 5.2f * scale, cy - 1.5f * scale);
+        tmpPath.quadTo(cx - 4.8f * scale, cy - 7.5f * scale, cx, cy - 7.5f * scale);
+        tmpPath.quadTo(cx + 4.8f * scale, cy - 7.5f * scale, cx + 5.2f * scale, cy - 1.5f * scale);
+        tmpPath.lineTo(cx + 6.5f * scale, cy + 4.5f * scale);
+        tmpPath.close();
+        c.drawPath(tmpPath, iconPaint);
+
+        c.drawLine(cx - 7.8f * scale, cy + 4.5f * scale, cx + 7.8f * scale, cy + 4.5f * scale, iconPaint);
+        iconPaint.setStyle(Paint.Style.FILL);
+        c.drawCircle(cx, cy + 7.4f * scale, 1.8f * scale, iconPaint);
+        c.drawCircle(cx, cy - 8.7f * scale, 1.3f * scale, iconPaint);
+    }
+
+    private void drawNotificationBanner(Canvas c) {
+        if (activeNotif == null) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now >= notifUntilMs) {
+            activeNotif = null;
+            return;
+        }
+        long elapsed = now - notifStartMs;
+        long remain = notifUntilMs - now;
+        long total = Math.max(1000L, notifUntilMs - notifStartMs);
+
+        float anim = 1f;
+        if (elapsed < 220L) {
+            float t = elapsed / 220f;
+            anim = 1f - (1f - t) * (1f - t) * (1f - t);
+        } else if (remain < 220L) {
+            float t = remain / 220f;
+            anim = t * t;
+        }
+
+        int bx = 180;
+        int bw = 840;
+        int bh = 104;
+        float byF = -114f + (130f * anim); // rests at y=16
+        int by = Math.round(byF);
+
+        int urgency = activeNotif.optInt("urgency", 1);
+        int accent = urgency >= 2 ? red : (urgency == 0 ? green : orange);
+
+        // Subtle elevation backdrop shadow
+        tmpRect.set(bx - 4, by - 2, bx + bw + 4, by + bh + 8);
+        iconPaint.setStyle(Paint.Style.FILL);
+        iconPaint.setColor(0xB8000000);
+        c.drawRoundRect(tmpRect, 10f, 10f, iconPaint);
+
+        // Card styled with the active skin
+        cardW(c, bx, by, bw, bh, accent);
+        rect(c, bx, by, 6, bh, accent);
+
+        // Icon badge on left
+        iconPaint.setStyle(Paint.Style.FILL);
+        iconPaint.setColor((accent & 0x00FFFFFF) | 0x26000000);
+        c.drawCircle(bx + 38f, by + 51f, 20f, iconPaint);
+        drawBellIcon(c, bx + 38f, by + 51f, 1.15f, accent);
+
+        String app = activeNotif.optString("app", "KDE 桌面");
+        String summary = activeNotif.optString("summary", "");
+        String body = activeNotif.optString("body", "");
+        String timeStr = formatNotifTime(activeNotif.optLong("ts", 0L));
+
+        // App tag pill
+        applyFont(13, app);
+        float appW = Math.min(150f, p.measureText(app) + 18f);
+        tmpRect.set(bx + 70f, by + 15f, bx + 70f + appW, by + 37f);
+        iconPaint.setStyle(Paint.Style.FILL);
+        iconPaint.setColor((accent & 0x00FFFFFF) | 0x30000000);
+        c.drawRoundRect(tmpRect, 5f, 5f, iconPaint);
+        txt(c, app, bx + 79f, by + 31f, 13, accent, appW - 14f);
+
+        // Title next to app pill
+        float titleX = bx + 70f + appW + 12f;
+        float titleMaxW = (bx + bw - 110f) - titleX;
+        txt(c, ellipsizeText(summary, Math.max(80f, titleMaxW), 20), titleX, by + 33f, 20, white, Math.max(80f, titleMaxW));
+
+        // Right-aligned timestamp & dismiss symbol
+        right(c, timeStr + "  ✕", bx + bw - 18f, by + 32f, 14, grey, 92f);
+
+        // Body lines (up to 2 lines)
+        if (!body.isEmpty()) {
+            String[] lines = wrapTwoLines(body, bw - 96f, 16);
+            txt(c, lines[0], bx + 70f, by + 63f, 16, white, bw - 96f);
+            if (!lines[1].isEmpty()) {
+                txt(c, lines[1], bx + 70f, by + 87f, 15, grey, bw - 96f);
+            }
+        } else {
+            txt(c, "点击查看通知记录 · 轻触右上角关闭", bx + 70f, by + 66f, 14, grey, bw - 96f);
+        }
+
+        // Countdown progress bar along bottom edge
+        float frac = Math.max(0f, Math.min(1f, remain / (float) total));
+        rect(c, bx + 6, by + bh - 3, (bw - 6) * frac, 3, accent);
+
+        postInvalidateDelayed(30);
+    }
+
+    private void drawNotificationDrawer(Canvas c) {
+        rect(c, 0, 0, 1200, 496, 0xCC000000);
+        int dx = 140, dy = 26, dw = 920, dh = 454;
+        cardW(c, dx, dy, dw, dh, orange);
+
+        drawBellIcon(c, dx + 34f, dy + 34f, 1.1f, orange);
+        int count = notifications != null ? notifications.length() : 0;
+        txt(c, "KDE 桌面通知记录", dx + 56, dy + 42, 22, white, 260);
+        txt(c, count > 0 ? ("最近 " + count + " 条") : "暂无记录", dx + 266, dy + 41, 15, grey, 120);
+
+        // Clear & Close buttons
+        drawDeckTile(c, dx + dw - 196, dy + 16, 84, 36, "清空", "", orange, false);
+        drawDeckTile(c, dx + dw - 102, dy + 16, 84, 36, "关闭", "", 0, false);
+
+        rect(c, dx + 20, dy + 64, dw - 40, 1, line);
+
+        if (notifications == null || notifications.length() == 0) {
+            p.setTextAlign(Paint.Align.CENTER);
+            txt(c, "暂无桌面通知", dx + dw / 2f, dy + 232, 24, grey, 400);
+            txt(c, "当电脑 KDE 弹出微信、邮件或系统通知时，会自动同步并弹出提醒",
+                    dx + dw / 2f, dy + 268, 16, grey, 640);
+            p.setTextAlign(Paint.Align.LEFT);
+            return;
+        }
+
+        int show = Math.min(5, notifications.length());
+        for (int i = 0; i < show; i++) {
+            JSONObject item = notifications.optJSONObject(i);
+            if (item == null) continue;
+            int ry = dy + 78 + i * 73;
+            int urgency = item.optInt("urgency", 1);
+            int accent = urgency >= 2 ? red : (urgency == 0 ? green : orange);
+
+            tmpRect.set(dx + 22, ry, dx + dw - 22, ry + 64);
+            iconPaint.setStyle(Paint.Style.FILL);
+            iconPaint.setColor((bg & 0x00FFFFFF) | 0xD8000000);
+            c.drawRoundRect(tmpRect, 7f, 7f, iconPaint);
+            rect(c, dx + 22, ry + 8, 4, 48, accent);
+
+            String app = item.optString("app", "桌面");
+            String summary = item.optString("summary", "");
+            String body = item.optString("body", "");
+            String timeStr = formatNotifTime(item.optLong("ts", 0L));
+
+            txt(c, "[" + app + "]  " + ellipsizeText(summary, 620f, 18), dx + 38, ry + 27, 18, white, 760);
+            right(c, timeStr, dx + dw - 36, ry + 26, 14, grey, 70);
+            if (!body.isEmpty()) {
+                txt(c, ellipsizeText(body, 820f, 15), dx + 38, ry + 52, 15, grey, 824);
+            }
+        }
     }
 
     private void drawPageContent(Canvas c, int page) {
@@ -1607,6 +1869,26 @@ public final class DashboardView extends View {
         }
     }
 
+    private void drawNotifIconButton(Canvas c, int x, int w) {
+        boolean hasUnread = unreadNotifCount > 0;
+        boolean open = notifDrawerOpen;
+        int fill = open ? orange : line;
+        int border = (hasUnread || pressedBtn == BTN_NOTIF_X) ? orange : 0;
+        drawPillBg(c, x, w, fill, border);
+        float cx = x + w / 2f;
+        float cy = BAR_Y + BAR_H / 2f;
+        drawBellIcon(c, cx, cy, 0.95f, open ? bg : (hasUnread ? orange : white));
+        if (hasUnread && !open) {
+            iconPaint.setStyle(Paint.Style.FILL);
+            iconPaint.setColor(red);
+            c.drawCircle(x + w - 10f, BAR_Y + 9.5f, 7.2f, iconPaint);
+            String badge = unreadNotifCount > 9 ? "9+" : String.valueOf(unreadNotifCount);
+            p.setTextAlign(Paint.Align.CENTER);
+            txt(c, badge, x + w - 10f, BAR_Y + 13.5f, 10.5f, 0xffffffff, 14f);
+            p.setTextAlign(Paint.Align.LEFT);
+        }
+    }
+
     private void drawPageIndicator(Canvas c, int x, int w) {
         drawPillBg(c, x, w, line, pressedBtn == BTN_PAGE_X ? orange : 0);
         float cy = BAR_Y + BAR_H / 2f;
@@ -1647,8 +1929,9 @@ public final class DashboardView extends View {
         if (!nic.isEmpty()) {
             footer.append("   ·   ").append(nic);
         }
-        txt(c, footer.toString(), 47, 523, 15, grey, 610);
+        txt(c, footer.toString(), 47, 523, 15, grey, 562);
 
+        drawNotifIconButton(c, BTN_NOTIF_X, BTN_NOTIF_W);
         drawPageIndicator(c, BTN_PAGE_X, BTN_PAGE_W);
         drawSkinIconButton(c, BTN_SKIN_X, BTN_SKIN_W);
         drawSettingsIconButton(c, BTN_CONN_X, BTN_CONN_W);
@@ -1684,6 +1967,54 @@ public final class DashboardView extends View {
         // Horizontal swipe switches between Page 1 / Page 2 / Page 3
         float dx = e.getX() - touchDownX;
         float dy = e.getY() - touchDownY;
+
+        // Handle active heads-up notification banner tap or swipe-up dismiss
+        if (activeNotif != null && SystemClock.elapsedRealtime() < notifUntilMs
+                && vx >= 180 && vx <= 1020 && vy >= 8 && vy <= 126) {
+            activeNotif = null;
+            if (dy < -25f || vx >= 935f) {
+                invalidate();
+                return true;
+            }
+            notifDrawerOpen = true;
+            unreadNotifCount = 0;
+            invalidate();
+            return true;
+        }
+
+        // Handle open Notification History Drawer interactions
+        if (notifDrawerOpen) {
+            if (vy >= 492) {
+                if (vx >= BTN_NOTIF_X && vx <= BTN_NOTIF_X + BTN_NOTIF_W) {
+                    notifDrawerOpen = false;
+                    invalidate();
+                    return true;
+                }
+                notifDrawerOpen = false;
+                dispatchBottomTap(vx);
+                return true;
+            }
+            int dxBox = 140, dyBox = 26, dwBox = 920, dhBox = 454;
+            // Clear button
+            if (vx >= dxBox + dwBox - 196 && vx <= dxBox + dwBox - 112 && vy >= dyBox + 16 && vy <= dyBox + 52) {
+                actions.onDesktopAction("clear_notifications");
+                notifications = null;
+                unreadNotifCount = 0;
+                activeNotif = null;
+                showHint("已清空通知记录");
+                invalidate();
+                return true;
+            }
+            // Close button or tap outside box
+            if ((vx >= dxBox + dwBox - 102 && vx <= dxBox + dwBox - 18 && vy >= dyBox + 16 && vy <= dyBox + 52)
+                    || vx < dxBox || vx > dxBox + dwBox || vy < dyBox || vy > dyBox + dhBox) {
+                notifDrawerOpen = false;
+                invalidate();
+                return true;
+            }
+            return true;
+        }
+
         if (frame != null && sys != null
                 && Math.abs(dx) > Math.max(60f, getWidth() * 0.08f)
                 && Math.abs(dx) > Math.abs(dy) * 1.3f) {
@@ -1747,6 +2078,7 @@ public final class DashboardView extends View {
     }
 
     private int hitBottomBtn(float x) {
+        if (x >= BTN_NOTIF_X && x <= BTN_NOTIF_X + BTN_NOTIF_W) return BTN_NOTIF_X;
         if (x >= BTN_PAGE_X && x <= BTN_PAGE_X + BTN_PAGE_W) return BTN_PAGE_X;
         if (x >= BTN_SKIN_X && x <= BTN_SKIN_X + BTN_SKIN_W) return BTN_SKIN_X;
         if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) return BTN_CONN_X;
@@ -1759,7 +2091,13 @@ public final class DashboardView extends View {
     }
 
     private void dispatchBottomTap(float x) {
-        if (frame != null && x >= BTN_PAGE_X && x <= BTN_PAGE_X + BTN_PAGE_W) setPage((currentPage + 1) % PAGE_COUNT, true);
+        if (frame != null && x >= BTN_NOTIF_X && x <= BTN_NOTIF_X + BTN_NOTIF_W) {
+            notifDrawerOpen = !notifDrawerOpen;
+            if (notifDrawerOpen) {
+                unreadNotifCount = 0;
+                activeNotif = null;
+            }
+        } else if (frame != null && x >= BTN_PAGE_X && x <= BTN_PAGE_X + BTN_PAGE_W) setPage((currentPage + 1) % PAGE_COUNT, true);
         else if (x >= BTN_SKIN_X && x <= BTN_SKIN_X + BTN_SKIN_W) actions.onCycleSkin();
         else if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) actions.onOpenSettings();
         else if (x >= BTN_FONT_X && x <= BTN_FONT_X + BTN_FONT_W) actions.onCycleFont();

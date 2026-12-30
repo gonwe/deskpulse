@@ -23,6 +23,7 @@ import (
 	"github.com/gonwe/deskpulse/daemon/internal/config"
 	"github.com/gonwe/deskpulse/daemon/internal/control"
 	"github.com/gonwe/deskpulse/daemon/internal/metrics"
+	"github.com/gonwe/deskpulse/daemon/internal/notify"
 	"github.com/gonwe/deskpulse/daemon/internal/server"
 	"github.com/gonwe/deskpulse/daemon/internal/tray"
 )
@@ -61,6 +62,8 @@ func main() {
 		runCamera(os.Args[2:])
 	case "mic-gain":
 		runMicGain(os.Args[2:])
+	case "notify-test":
+		runNotifyTest(os.Args[2:])
 	case "rotate":
 		runRotate(os.Args[2:])
 	case "token":
@@ -98,6 +101,7 @@ Usage:
   deskpulse preset <minimal|industrial|eva|matrix>  Apply one-click skin+font+theme preset
   deskpulse camera <on|off|front|back>         Control phone camera stream / virtual webcam
   deskpulse mic-gain <0.5..6.0>                Set software microphone gain boost (default 2.5)
+  deskpulse notify-test [title] [body]         Send a test desktop notification to the phone
   deskpulse rotate <off | min sec>             Configure auto page rotation (e.g. rotate 30 60)
   deskpulse token [show|rotate]                Show or rotate pairing token
   deskpulse city <name>                        Search city and update weather coordinates
@@ -135,12 +139,23 @@ func runServe(args []string) {
 	desktop.Start(ctx)
 
 	adbMgr := adb.NewManager(store)
-	streamSrv := server.NewStreamServer(store, sysCol, wxCol, quotaCol, audioBridge, camBridge, desktop, adbMgr)
+	var streamSrv *server.StreamServer
+	notifWatcher := notify.NewWatcher(
+		func() config.NotifyConfig { return store.Get().Notify },
+		func(_ notify.Item) {
+			if streamSrv != nil {
+				streamSrv.WakePush()
+			}
+		},
+	)
+	notifWatcher.Start(ctx)
+
+	streamSrv = server.NewStreamServer(store, sysCol, wxCol, quotaCol, audioBridge, camBridge, desktop, notifWatcher, adbMgr)
 	if err := streamSrv.Start(ctx); err != nil {
 		log.Fatalf("start stream server: %v", err)
 	}
 
-	ctrlSrv := server.NewControlServer(store, streamSrv, adbMgr, sysCol, wxCol, quotaCol, audioBridge, camBridge, desktop, stop)
+	ctrlSrv := server.NewControlServer(store, streamSrv, adbMgr, sysCol, wxCol, quotaCol, audioBridge, camBridge, desktop, notifWatcher, stop)
 	if err := ctrlSrv.Start(ctx); err != nil {
 		log.Fatalf("start control API: %v", err)
 	}
@@ -465,6 +480,26 @@ func runMicGain(args []string) {
 		os.Exit(1)
 	}
 	fmt.Printf("Mic gain set to %.1fx\n", v)
+}
+
+func runNotifyTest(args []string) {
+	payload := map[string]any{
+		"app":     "KDE 桌面",
+		"summary": "通知同步测试成功",
+		"body":    "这是一条来自桌面的实时提醒，已同步推送至手机仪表盘。",
+		"urgency": 1,
+	}
+	if len(args) >= 1 {
+		payload["summary"] = args[0]
+	}
+	if len(args) >= 2 {
+		payload["body"] = strings.Join(args[1:], " ")
+	}
+	if _, err := apiRequest(http.MethodPost, "/api/notify/test", payload); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("Test notification pushed to phone")
 }
 
 func runNightScheduler(ctx context.Context, store *config.Store, streamSrv *server.StreamServer) {

@@ -17,6 +17,7 @@ import (
 	"github.com/gonwe/deskpulse/daemon/internal/config"
 	"github.com/gonwe/deskpulse/daemon/internal/control"
 	"github.com/gonwe/deskpulse/daemon/internal/metrics"
+	"github.com/gonwe/deskpulse/daemon/internal/notify"
 )
 
 //go:embed web/index.html
@@ -32,6 +33,7 @@ type ControlServer struct {
 	audio   *audio.Bridge
 	cam     *camera.Bridge
 	desktop *control.Desktop
+	notif   *notify.Watcher
 	onQuit  func()
 }
 
@@ -45,6 +47,7 @@ func NewControlServer(
 	audioBridge *audio.Bridge,
 	cam *camera.Bridge,
 	desktop *control.Desktop,
+	notif *notify.Watcher,
 	onQuit func(),
 ) *ControlServer {
 	return &ControlServer{
@@ -57,6 +60,7 @@ func NewControlServer(
 		audio:   audioBridge,
 		cam:     cam,
 		desktop: desktop,
+		notif:   notif,
 		onQuit:  onQuit,
 	}
 }
@@ -97,6 +101,8 @@ func (c *ControlServer) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/cam.mjpg", c.handleCamMJPEG)
 	mux.HandleFunc("/api/cam.jpg", c.handleCamJPEG)
 	mux.HandleFunc("/api/action", c.handleAction)
+	mux.HandleFunc("/api/notify/test", c.handleNotifyTest)
+	mux.HandleFunc("/api/notify/clear", c.handleNotifyClear)
 	mux.HandleFunc("/api/preview.png", c.handlePreview)
 	mux.HandleFunc("/api/config", c.handleConfig)
 	mux.HandleFunc("/api/geocode", c.handleGeocode)
@@ -156,7 +162,60 @@ func (c *ControlServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"weatherCfg":    cfg.Weather,
 		"autoRotate":    cfg.AutoRotate,
 		"nightSchedule": cfg.NightSchedule,
+		"notify":        cfg.Notify,
+		"notifyReady":   c.notif != nil && c.notif.Connected(),
+		"notifications": c.recentNotifications(),
 	})
+}
+
+func (c *ControlServer) recentNotifications() []notify.Item {
+	if c.notif == nil {
+		return nil
+	}
+	return c.notif.Recent(10)
+}
+
+func (c *ControlServer) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "POST required"})
+		return
+	}
+	var body struct {
+		App     string `json:"app"`
+		Summary string `json:"summary"`
+		Body    string `json:"body"`
+		Urgency int    `json:"urgency"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if body.App == "" {
+		body.App = "KDE 桌面"
+	}
+	if body.Summary == "" {
+		body.Summary = "通知同步测试成功"
+	}
+	if body.Body == "" {
+		body.Body = "来自电脑 KDE 桌面的实时提醒，已同步显示到手机仪表盘。"
+	}
+	if body.Urgency == 0 {
+		body.Urgency = 1
+	}
+	if c.notif == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"ok": false, "error": "notifier unavailable"})
+		return
+	}
+	it := c.notif.Push(body.App, body.Summary, body.Body, body.Urgency)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "item": it})
+}
+
+func (c *ControlServer) handleNotifyClear(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "POST required"})
+		return
+	}
+	if c.notif != nil {
+		c.notif.Clear()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (c *ControlServer) handleMode(w http.ResponseWriter, r *http.Request) {
@@ -380,6 +439,7 @@ func (c *ControlServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 		Quota         *config.QuotaConfig         `json:"quota"`
 		AutoRotate    *config.AutoRotateConfig    `json:"auto_rotate"`
 		NightSchedule *config.NightScheduleConfig `json:"night_schedule"`
+		Notify        *config.NotifyConfig        `json:"notify"`
 		CameraDevice  *string                     `json:"camera_device"`
 		MicGain       *float64                    `json:"mic_gain"`
 		Macros        *[]config.MacroButton       `json:"macros"`
@@ -416,6 +476,9 @@ func (c *ControlServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 		if patch.NightSchedule != nil {
 			x.NightSchedule = *patch.NightSchedule
 		}
+		if patch.Notify != nil {
+			x.Notify = *patch.Notify
+		}
 		if patch.CameraDevice != nil {
 			x.CameraDevice = *patch.CameraDevice
 		}
@@ -441,6 +504,9 @@ func (c *ControlServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	if patch.DeviceSerial != nil {
 		c.adbMgr.TriggerRecheck()
+	}
+	if patch.Notify != nil {
+		c.stream.WakePush()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "config": cfg})
 }

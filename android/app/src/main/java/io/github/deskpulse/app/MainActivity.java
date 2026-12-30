@@ -5,8 +5,14 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.os.BatteryManager;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.View;
@@ -369,6 +375,35 @@ public class MainActivity extends Activity implements DashboardView.Actions {
             } catch (Exception ignored) {
             }
         }).start();
+    }
+
+    @Override
+    public void onNewNotification(int urgency, boolean soundEnabled) {
+        if (!soundEnabled) return;
+        // Stay silent in Night mode unless the notification is critical
+        if (currentLight == 2 && urgency < 2) return;
+        try {
+            Vibrator vib = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+            if (vib != null && vib.hasVibrator()) {
+                long ms = urgency >= 2 ? 90L : 42L;
+                int amp = urgency >= 2 ? 185 : 95;
+                vib.vibrate(VibrationEffect.createOneShot(ms, amp));
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            int vol = urgency >= 2 ? 56 : 38;
+            int tone = urgency >= 2 ? ToneGenerator.TONE_PROP_BEEP2 : ToneGenerator.TONE_PROP_BEEP;
+            ToneGenerator tg = new ToneGenerator(AudioManager.STREAM_NOTIFICATION, vol);
+            tg.startTone(tone, urgency >= 2 ? 160 : 90);
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                try {
+                    tg.release();
+                } catch (Exception ignored) {
+                }
+            }, 320);
+        } catch (Exception ignored) {
+        }
     }
 
     private void setCameraRunning(boolean on) {
