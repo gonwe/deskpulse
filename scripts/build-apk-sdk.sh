@@ -35,6 +35,7 @@ sed 's/<manifest /<manifest package="io.github.deskpulse.app" /' \
 "$BT/aapt2" link \
   -I "$ANDROID_JAR" \
   --manifest "$OUT/AndroidManifest.xml" \
+  -A "$ROOT/android/app/src/main/assets" \
   --java "$OUT/gen" \
   --min-sdk-version 28 \
   --target-sdk-version 35 \

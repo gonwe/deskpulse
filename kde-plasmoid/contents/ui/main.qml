@@ -25,6 +25,7 @@ PlasmoidItem {
     readonly property string routeText: clientInfo.route || adbInfo.active_route || ""
     readonly property int phoneBattery: (clientInfo.battery !== undefined && clientInfo.battery !== null) ? clientInfo.battery : -1
     readonly property int currentLight: (clientInfo.light !== undefined && clientInfo.light !== null) ? clientInfo.light : 1
+    readonly property int currentFont: (clientInfo.font !== undefined && clientInfo.font !== null) ? clientInfo.font : 0
     readonly property bool micOn: Boolean(clientInfo.mic)
     readonly property bool speakerOn: Boolean(clientInfo.speaker)
     readonly property var lanIps: statusData.lanIps || []
@@ -117,6 +118,18 @@ PlasmoidItem {
                 refreshStatus()
             } else {
                 showToast("切换显示模式失败")
+            }
+        })
+    }
+
+    function setFont(fontIndex) {
+        const names = ["默认", "EVA 风格", "工控风格"]
+        request("POST", "/api/font", { font: fontIndex }, function(ok) {
+            if (ok) {
+                showToast("字体风格：" + names[fontIndex])
+                refreshStatus()
+            } else {
+                showToast("切换字体失败")
             }
         })
     }
@@ -384,6 +397,34 @@ PlasmoidItem {
                                 checkable: true
                                 checked: root.currentLight === modelData.id
                                 onClicked: root.setLight(modelData.id)
+                            }
+                        }
+                    }
+
+                    QQC2.Label {
+                        text: "手机字体"
+                        font.bold: true
+                        font.pointSize: Kirigami.Theme.smallFont.pointSize
+                        opacity: 0.8
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 4
+
+                        Repeater {
+                            model: [
+                                { id: 0, label: "默认" },
+                                { id: 1, label: "EVA" },
+                                { id: 2, label: "工控" }
+                            ]
+                            delegate: QQC2.Button {
+                                Layout.fillWidth: true
+                                enabled: root.daemonOnline
+                                text: modelData.label
+                                checkable: true
+                                checked: root.currentFont === modelData.id
+                                onClicked: root.setFont(modelData.id)
                             }
                         }
                     }

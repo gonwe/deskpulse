@@ -16,6 +16,7 @@ import org.json.JSONObject;
 public final class DashboardView extends View {
     public interface Actions {
         void onCycleLight();
+        void onCycleFont();
         void onToggleMic();
         void onToggleSpeaker();
         void onOpenSettings();
@@ -23,6 +24,7 @@ public final class DashboardView extends View {
     }
 
     private static final String[] LIGHT_NAMES = {"标准", "护眼", "夜间"};
+    private static final String[] FONT_NAMES = {"默认", "EVA", "工控"};
     private static final int[][] PALETTES = {
             // white, grey, line, orange, green, bg, face, red
             {0xfff4f3eb, 0xffa8b2b2, 0xff343b3d, 0xffff9a3c, 0xff62dfbf, 0xff101415, 0xff191f21, 0xffff694e},
@@ -34,10 +36,16 @@ public final class DashboardView extends View {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
     private final Typeface clearText = Typeface.create(Typeface.SANS_SERIF, 600, false);
     private final Typeface condensedBold = Typeface.create("sans-serif-condensed", Typeface.BOLD);
+    private final Typeface evaDisplay;
+    private final Typeface evaSerif = Typeface.create(Typeface.SERIF, 900, false);
+    private final Typeface indDisplay;
+    private final Typeface indMono;
+    private final Typeface indCjk = Typeface.create(Typeface.SANS_SERIF, 700, false);
     private final int[][] hist = new int[4][60];
 
     private int white, grey, line, orange, green, bg, face, red;
     private int light = 1;
+    private int fontMode = 0;
     private boolean micOn = false;
     private boolean speakerOn = false;
     private boolean connected = false;
@@ -52,7 +60,24 @@ public final class DashboardView extends View {
     public DashboardView(Context context, Actions actions) {
         super(context);
         this.actions = actions;
+        this.evaDisplay = loadAssetFont(context, "fonts/eva_display.ttf", condensedBold);
+        this.indDisplay = loadAssetFont(context, "fonts/industrial_display.ttf", condensedBold);
+        this.indMono = loadAssetFont(context, "fonts/industrial_mono.ttf", Typeface.MONOSPACE);
         setLight(1);
+    }
+
+    private static Typeface loadAssetFont(Context ctx, String path, Typeface fallback) {
+        try {
+            return Typeface.createFromAsset(ctx.getAssets(), path);
+        } catch (Exception ignored) {
+            return fallback;
+        }
+    }
+
+    public void setFontMode(int index) {
+        if (index < 0 || index >= FONT_NAMES.length) index = 0;
+        fontMode = index;
+        invalidate();
     }
 
     public void setLight(int index) {
@@ -113,7 +138,58 @@ public final class DashboardView extends View {
         c.drawRect(x, y, x + w, y + h, p);
     }
 
-    private void font(float size) {
+    private static boolean hasCJK(String s) {
+        if (s == null) return false;
+        for (int i = 0; i < s.length(); i++) {
+            if (s.charAt(i) >= 0x2E80) return true;
+        }
+        return false;
+    }
+
+    private void applyFont(float size, String text) {
+        p.setTextScaleX(1.0f);
+        p.setLetterSpacing(0f);
+        p.setFakeBoldText(false);
+
+        if (fontMode == 1) {
+            // EVA / NERV MAGI style: ultra-condensed heavy numerals + Matisse-squeezed bold serif CJK
+            boolean cjk = hasCJK(text);
+            if (size >= 30 && !cjk) {
+                p.setTypeface(evaDisplay);
+                p.setTextScaleX(0.92f);
+                p.setLetterSpacing(-0.015f);
+                p.setTextSize(size * 0.96f);
+            } else {
+                p.setTypeface(evaSerif);
+                p.setFakeBoldText(true);
+                p.setTextScaleX(cjk ? 0.78f : 0.84f);
+                p.setLetterSpacing(-0.025f);
+                p.setTextSize(size < 30 ? size + 1.5f : size);
+            }
+            return;
+        }
+
+        if (fontMode == 2) {
+            // Industrial Control / HMI / SCADA style: chamfered Chakra Petch numerals + Share Tech Mono telemetry
+            boolean cjk = hasCJK(text);
+            if (size >= 30 && !cjk) {
+                p.setTypeface(indDisplay);
+                p.setLetterSpacing(0.02f);
+                p.setTextSize(size * 0.92f);
+            } else if (!cjk) {
+                p.setTypeface(indMono);
+                p.setLetterSpacing(0.03f);
+                p.setTextSize(size + 1.5f);
+            } else {
+                p.setTypeface(indCjk);
+                p.setTextScaleX(0.95f);
+                p.setLetterSpacing(0.04f);
+                p.setTextSize(size + 1f);
+            }
+            return;
+        }
+
+        // Default style
         boolean small = light == 1 && size < 30;
         p.setTypeface(size >= 30 ? condensedBold : (small ? clearText : Typeface.MONOSPACE));
         p.setTextSize(small ? size + (size <= 17 ? 2 : 1) : size);
@@ -124,7 +200,7 @@ public final class DashboardView extends View {
     }
 
     private void txt(Canvas c, String s, float x, float y, float size, int col, float maxWidth) {
-        font(size);
+        applyFont(size, s);
         p.setColor(col);
         float w = p.measureText(s);
         if (w > maxWidth && maxWidth > 0) {
@@ -220,10 +296,14 @@ public final class DashboardView extends View {
         rect(c, 876, 278, 220, 48, line);
         txt(c, "立即重连", 948, 309, 19, white);
 
-        // Bottom display button still works offline
-        rect(c, 563, 499, 188, 39, line);
-        txt(c, "显示", 575, 525, 17, grey);
-        right(c, LIGHT_NAMES[light] + "  ›", 739, 525, 17, light == 0 ? white : orange, 110);
+        // Bottom font & display buttons still work offline
+        rect(c, 486, 499, 138, 39, line);
+        txt(c, "字体", 497, 525, 16, grey);
+        right(c, FONT_NAMES[fontMode] + " ›", 615, 525, 16, fontMode == 0 ? white : orange, 72);
+
+        rect(c, 634, 499, 138, 39, line);
+        txt(c, "显示", 645, 525, 16, grey);
+        right(c, LIGHT_NAMES[light] + " ›", 763, 525, 16, light == 0 ? white : orange, 72);
     }
 
     private void drawClock(Canvas c) {
@@ -253,8 +333,10 @@ public final class DashboardView extends View {
             }
         }
 
-        txt(c, fmt("%tH:%<tM", now), 39, 191, 151, white);
-        txt(c, fmt("%tS", now), 393, 132, 55, orange);
+        String hm = fmt("%tH:%<tM", now);
+        txt(c, hm, 39, 191, 151, white);
+        float secX = Math.max(330f, Math.min(430f, 39f + p.measureText(hm) + 18f));
+        txt(c, fmt("%tS", now), secX, 132, 55, orange);
         txt(c, new SimpleDateFormat("MM月dd日 EEEE", Locale.CHINA).format(now), 50, 237, 26, white);
         rect(c, 48, 257, 529, 1, line);
 
@@ -334,9 +416,9 @@ public final class DashboardView extends View {
             int y = 89 + 28 * i;
             txt(c, "0" + (i + 1), 896, y, 14, i < 3 ? green : grey);
             String name = row.optString("name", "");
-            font(17);
+            applyFont(17, name);
             int end = p.breakText(name, true, light == 1 ? 130 : 145, null);
-            txt(c, end < name.length() ? name.substring(0, end) + "…" : name, 925, y, 17, white);
+            txt(c, end < name.length() ? name.substring(0, end) + "…" : name, 925, y, 17, white, 148);
             right(c, fmt("%.1f%%", row.optDouble("cpu", 0)), 1134, y, 16, grey, 60);
         }
     }
@@ -394,20 +476,25 @@ public final class DashboardView extends View {
     private void drawBottomBar(Canvas c) {
         int mins = sys.optInt("up", 0) / 60;
         String host = sys.optString("host", "DESKPULSE").toUpperCase(Locale.ROOT);
-        txt(c, fmt("%s  ·  根分区 %d%%  ·  运行 %02d:%02d", host, sys.optInt("disk", 0), mins / 60, mins % 60),
-                47, 523, 15, grey, 410);
+        txt(c, fmt("%s · 根 %d%% · 运行 %02d:%02d", host, sys.optInt("disk", 0), mins / 60, mins % 60),
+                47, 523, 15, grey, 345);
 
         // Settings button
-        rect(c, 466, 499, 86, 39, line);
-        txt(c, "连接", 491, 525, 16, white);
+        rect(c, 404, 499, 72, 39, line);
+        txt(c, "连接", 422, 525, 16, white, 52);
+
+        // Font theme button
+        rect(c, 486, 499, 138, 39, line);
+        txt(c, "字体", 497, 525, 16, grey, 42);
+        right(c, FONT_NAMES[fontMode] + " ›", 615, 525, 16, fontMode == 0 ? white : orange, 72);
 
         // Display theme button
-        rect(c, 563, 499, 188, 39, line);
-        txt(c, "显示", 575, 525, 17, grey);
-        right(c, LIGHT_NAMES[light] + "  ›", 739, 525, 17, light == 0 ? white : orange, 100);
+        rect(c, 634, 499, 138, 39, line);
+        txt(c, "显示", 645, 525, 16, grey, 42);
+        right(c, LIGHT_NAMES[light] + " ›", 763, 525, 16, light == 0 ? white : orange, 72);
 
-        drawButton(c, 763, 188, "麦克风  IN", micOn ? "ON" : "OFF", micOn);
-        drawButton(c, 962, 188, "扬声器 OUT", speakerOn ? "ON" : "OFF", speakerOn);
+        drawButton(c, 782, 179, "麦克风 IN", micOn ? "ON" : "OFF", micOn);
+        drawButton(c, 971, 179, "扬声器 OUT", speakerOn ? "ON" : "OFF", speakerOn);
     }
 
     @Override
@@ -429,17 +516,19 @@ public final class DashboardView extends View {
                     return true;
                 }
             }
-            if (y >= 494 && x >= 563 && x <= 751) {
-                actions.onCycleLight();
+            if (y >= 494) {
+                if (x >= 486 && x <= 624) actions.onCycleFont();
+                else if (x >= 634 && x <= 772) actions.onCycleLight();
             }
             return true;
         }
 
         if (y >= 494) {
-            if (x >= 466 && x <= 552) actions.onOpenSettings();
-            else if (x >= 563 && x <= 751) actions.onCycleLight();
-            else if (x >= 763 && x <= 951) actions.onToggleMic();
-            else if (x >= 962 && x <= 1150) actions.onToggleSpeaker();
+            if (x >= 404 && x <= 476) actions.onOpenSettings();
+            else if (x >= 486 && x <= 624) actions.onCycleFont();
+            else if (x >= 634 && x <= 772) actions.onCycleLight();
+            else if (x >= 782 && x <= 961) actions.onToggleMic();
+            else if (x >= 971 && x <= 1150) actions.onToggleSpeaker();
         }
         return true;
     }

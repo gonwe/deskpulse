@@ -144,6 +144,14 @@
         <button data-light="2" onclick="setLight(2)">夜间</button>
       </div>
     </div>
+    <div>
+      <label style="display:block;margin-bottom:5px">手机字体风格</label>
+      <div class="seg" id="fontSeg">
+        <button data-font="0" onclick="setFont(0)">默认</button>
+        <button data-font="1" onclick="setFont(1)">EVA 风格</button>
+        <button data-font="2" onclick="setFont(2)">工控风格</button>
+      </div>
+    </div>
     <div class="stats">
       <div class="stat"><div class="k">CPU</div><div class="v" id="sCpu">—</div></div>
       <div class="stat"><div class="k">GPU</div><div class="v" id="sGpu">—</div></div>
@@ -304,6 +312,10 @@ async function refreshStatus() {
     document.querySelectorAll('#lightSeg button').forEach(b => {
       b.classList.toggle('active', Number(b.dataset.light) === light);
     });
+    const font = d.client ? (d.client.font || 0) : 0;
+    document.querySelectorAll('#fontSeg button').forEach(b => {
+      b.classList.toggle('active', Number(b.dataset.font) === font);
+    });
 
     if (d.sys) {
       const ct = d.sys.cpu_temp != null ? (' ' + Math.round(d.sys.cpu_temp) + '°') : '';
@@ -445,6 +457,11 @@ async function setMode(m) {
 }
 async function setLight(v) {
   try { await api('POST', '/api/light', { light: v }); toast('已切换显示主题'); refreshStatus(); }
+  catch (e) { toast('切换失败: ' + e.message); }
+}
+async function setFont(v) {
+  const names = ['默认', 'EVA 风格', '工控风格'];
+  try { await api('POST', '/api/font', { font: v }); toast('已切换字体: ' + names[v]); refreshStatus(); }
   catch (e) { toast('切换失败: ' + e.message); }
 }
 async function rotateToken() {

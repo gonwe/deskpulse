@@ -47,6 +47,8 @@ func main() {
 		runLaunch()
 	case "light":
 		runLight(os.Args[2:])
+	case "font":
+		runFont(os.Args[2:])
 	case "token":
 		runToken(os.Args[2:])
 	case "city":
@@ -76,6 +78,7 @@ Usage:
   deskpulse mode <auto|usb|wifi|off>           Switch connection mode
   deskpulse launch                             Wake phone and launch DeskPulse app via ADB
   deskpulse light <0|1|2>                      Switch display mode (0=标准, 1=护眼, 2=夜间)
+  deskpulse font <0|1|2>                       Switch font style (0=默认, 1=EVA, 2=工控)
   deskpulse token [show|rotate]                Show or rotate pairing token
   deskpulse city <name>                        Search city and update weather coordinates
   deskpulse quit                               Gracefully stop the running daemon
@@ -137,6 +140,7 @@ func runServe(args []string) {
 					Model:     adbSt.ActiveModel,
 					Battery:   cl.Battery,
 					Light:     cl.Light,
+					Font:      cl.Font,
 					Mic:       cl.Mic,
 					Speaker:   cl.Speaker,
 				}
@@ -153,6 +157,9 @@ func runServe(args []string) {
 			},
 			SetLight: func(light int) {
 				streamSrv.SetLight(light)
+			},
+			SetFont: func(font int) {
+				streamSrv.SetFont(font)
 			},
 			OpenSettings: func() {
 				server.OpenSettingsWindow(ctrlSrv.URL())
@@ -234,6 +241,7 @@ func runStatus(args []string) {
 			Route     string `json:"route"`
 			Battery   int    `json:"battery"`
 			Light     int    `json:"light"`
+			Font      int    `json:"font"`
 			Mic       bool   `json:"mic"`
 			Speaker   bool   `json:"speaker"`
 		} `json:"client"`
@@ -249,11 +257,16 @@ func runStatus(args []string) {
 	if st.Client.Light >= 0 && st.Client.Light < len(themes) {
 		themeName = themes[st.Client.Light]
 	}
+	fonts := []string{"默认", "EVA", "工控"}
+	fontName := "默认"
+	if st.Client.Font >= 0 && st.Client.Font < len(fonts) {
+		fontName = fonts[st.Client.Font]
+	}
 	fmt.Printf("Mode:      %s\n", st.Mode)
 	fmt.Printf("Connected: %v", st.Client.Connected)
 	if st.Client.Connected {
-		fmt.Printf(" (%s, battery=%d%%, theme=%s, mic=%v, speaker=%v)",
-			st.Client.Route, st.Client.Battery, themeName, st.Client.Mic, st.Client.Speaker)
+		fmt.Printf(" (%s, battery=%d%%, theme=%s, font=%s, mic=%v, speaker=%v)",
+			st.Client.Route, st.Client.Battery, themeName, fontName, st.Client.Mic, st.Client.Speaker)
 	}
 	fmt.Println()
 	if st.ADB.ActiveModel != "" {
@@ -309,6 +322,23 @@ func runLight(args []string) {
 		os.Exit(1)
 	}
 	fmt.Printf("Display theme set to %d\n", v)
+}
+
+func runFont(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "Usage: deskpulse font <0|1|2>")
+		os.Exit(2)
+	}
+	v, err := strconv.Atoi(args[0])
+	if err != nil || v < 0 || v > 2 {
+		fmt.Fprintln(os.Stderr, "Font must be 0 (默认), 1 (EVA), or 2 (工控)")
+		os.Exit(2)
+	}
+	if _, err := apiRequest(http.MethodPost, "/api/font", map[string]int{"font": v}); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Font style set to %d\n", v)
 }
 
 func runToken(args []string) {

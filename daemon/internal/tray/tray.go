@@ -30,6 +30,7 @@ type StatusInfo struct {
 	Model     string
 	Battery   int
 	Light     int // 0, 1, 2
+	Font      int // 0=默认, 1=EVA, 2=工控
 	Mic       bool
 	Speaker   bool
 }
@@ -39,6 +40,7 @@ type Callbacks struct {
 	Launch       func()
 	SetMode      func(mode string)
 	SetLight     func(light int)
+	SetFont      func(font int)
 	OpenSettings func()
 	Quit         func()
 }
@@ -362,6 +364,10 @@ const (
 	idLightStd     = 21
 	idLightEye     = 22
 	idLightNight   = 23
+	idFontMenu     = 25
+	idFontDefault  = 26
+	idFontEVA      = 27
+	idFontInd      = 28
 	idSep2         = 30
 	idSettings     = 31
 	idQuit         = 32
@@ -457,6 +463,21 @@ func (h *menuHandler) buildMenu() (uint32, MenuItem) {
 		},
 	})
 
+	fontSub := dbus.MakeVariant(MenuItem{
+		ID: idFontMenu,
+		Props: map[string]dbus.Variant{
+			"label":            dbus.MakeVariant("手机字体"),
+			"enabled":          dbus.MakeVariant(true),
+			"visible":          dbus.MakeVariant(true),
+			"children-display": dbus.MakeVariant("submenu"),
+		},
+		Children: []dbus.Variant{
+			radio(idFontDefault, "默认", st.Font == 0),
+			radio(idFontEVA, "EVA 风格", st.Font == 1),
+			radio(idFontInd, "工控风格", st.Font == 2),
+		},
+	})
+
 	root := MenuItem{
 		ID: 0,
 		Props: map[string]dbus.Variant{
@@ -468,6 +489,7 @@ func (h *menuHandler) buildMenu() (uint32, MenuItem) {
 			sep(idSep1),
 			modeSub,
 			lightSub,
+			fontSub,
 			sep(idSep2),
 			action(idSettings, "打开设置与状态面板...", true, "configure"),
 			action(idQuit, "退出 DeskPulse", true, "application-exit"),
@@ -545,6 +567,12 @@ func (h *menuHandler) Event(id int32, eventID string, data dbus.Variant, timesta
 		h.setLight(1)
 	case idLightNight:
 		h.setLight(2)
+	case idFontDefault:
+		h.setFont(0)
+	case idFontEVA:
+		h.setFont(1)
+	case idFontInd:
+		h.setFont(2)
 	case idSettings:
 		if h.t.cb.OpenSettings != nil {
 			go h.t.cb.OpenSettings()
@@ -585,6 +613,15 @@ func (h *menuHandler) setLight(v int) {
 	if h.t.cb.SetLight != nil {
 		go func() {
 			h.t.cb.SetLight(v)
+			h.t.Refresh()
+		}()
+	}
+}
+
+func (h *menuHandler) setFont(v int) {
+	if h.t.cb.SetFont != nil {
+		go func() {
+			h.t.cb.SetFont(v)
 			h.t.Refresh()
 		}()
 	}

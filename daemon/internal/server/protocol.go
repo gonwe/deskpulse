@@ -24,6 +24,7 @@ type ClientState struct {
 	RemoteIP  string    `json:"remote_ip"`
 	Battery   int       `json:"battery"`
 	Light     int       `json:"light"`
+	Font      int       `json:"font"`
 	Mic       bool      `json:"mic"`
 	Speaker   bool      `json:"speaker"`
 	LastSeen  time.Time `json:"last_seen"`
@@ -40,11 +41,13 @@ type Frame struct {
 
 type RemoteCmd struct {
 	Light *int `json:"light,omitempty"`
+	Font  *int `json:"font,omitempty"`
 }
 
 type PhoneReport struct {
 	Battery *int  `json:"bat"`
 	Light   *int  `json:"light"`
+	Font    *int  `json:"font"`
 	Mic     *bool `json:"mic"`
 	Speaker *bool `json:"speaker"`
 }
@@ -62,6 +65,7 @@ type StreamServer struct {
 	statusConns  map[net.Conn]struct{}
 	clientState  ClientState
 	pendingLight *int
+	pendingFont  *int
 	lastFrame    *Frame
 }
 
@@ -140,6 +144,17 @@ func (s *StreamServer) SetLight(mode int) {
 	v := mode
 	s.pendingLight = &v
 	s.clientState.Light = mode
+	s.mu.Unlock()
+}
+
+func (s *StreamServer) SetFont(mode int) {
+	if mode < 0 || mode > 2 {
+		return
+	}
+	s.mu.Lock()
+	v := mode
+	s.pendingFont = &v
+	s.clientState.Font = mode
 	s.mu.Unlock()
 }
 
@@ -244,6 +259,9 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 				if rep.Light != nil {
 					s.clientState.Light = *rep.Light
 				}
+				if rep.Font != nil {
+					s.clientState.Font = *rep.Font
+				}
 				s.clientState.LastSeen = time.Now()
 				s.mu.Unlock()
 			}
@@ -266,10 +284,18 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 		s.mu.Lock()
 		s.clientState.Route = route
 		s.clientState.LastSeen = time.Now()
-		if s.pendingLight != nil {
-			v := *s.pendingLight
-			cmd = &RemoteCmd{Light: &v}
-			s.pendingLight = nil
+		if s.pendingLight != nil || s.pendingFont != nil {
+			cmd = &RemoteCmd{}
+			if s.pendingLight != nil {
+				v := *s.pendingLight
+				cmd.Light = &v
+				s.pendingLight = nil
+			}
+			if s.pendingFont != nil {
+				v := *s.pendingFont
+				cmd.Font = &v
+				s.pendingFont = nil
+			}
 		}
 		s.mu.Unlock()
 

@@ -77,6 +77,7 @@ func (c *ControlServer) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/mode", c.handleMode)
 	mux.HandleFunc("/api/launch", c.handleLaunch)
 	mux.HandleFunc("/api/light", c.handleLight)
+	mux.HandleFunc("/api/font", c.handleFont)
 	mux.HandleFunc("/api/config", c.handleConfig)
 	mux.HandleFunc("/api/geocode", c.handleGeocode)
 	mux.HandleFunc("/api/token/rotate", c.handleTokenRotate)
@@ -190,6 +191,26 @@ func (c *ControlServer) handleLight(w http.ResponseWriter, r *http.Request) {
 	}
 	c.stream.SetLight(body.Light)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "light": body.Light})
+}
+
+func (c *ControlServer) handleFont(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "POST required"})
+		return
+	}
+	var body struct {
+		Font int `json:"font"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if body.Font < 0 || body.Font > 2 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "font must be 0, 1, or 2"})
+		return
+	}
+	c.stream.SetFont(body.Font)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "font": body.Font})
 }
 
 func (c *ControlServer) handleConfig(w http.ResponseWriter, r *http.Request) {

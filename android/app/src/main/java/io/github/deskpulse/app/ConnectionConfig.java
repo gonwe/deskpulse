@@ -9,6 +9,7 @@ public final class ConnectionConfig {
     private static final String KEY_LAN_HOST = "lan_host";
     private static final String KEY_PORT = "port";
     private static final String KEY_LIGHT = "light";
+    private static final String KEY_FONT = "font";
 
     public static final int DEFAULT_PORT = 15954;
 
@@ -36,6 +37,11 @@ public final class ConnectionConfig {
         return (v >= 0 && v <= 2) ? v : 1;
     }
 
+    public int getFontMode() {
+        int v = prefs.getInt(KEY_FONT, 0);
+        return (v >= 0 && v <= 2) ? v : 0;
+    }
+
     public void saveConnection(String lanHost, int port, String token) {
         prefs.edit()
                 .putString(KEY_LAN_HOST, lanHost == null ? "" : lanHost.trim())
@@ -58,6 +64,12 @@ public final class ConnectionConfig {
     public void setLightMode(int mode) {
         if (mode >= 0 && mode <= 2) {
             prefs.edit().putInt(KEY_LIGHT, mode).apply();
+        }
+    }
+
+    public void setFontMode(int mode) {
+        if (mode >= 0 && mode <= 2) {
+            prefs.edit().putInt(KEY_FONT, mode).apply();
         }
     }
 }

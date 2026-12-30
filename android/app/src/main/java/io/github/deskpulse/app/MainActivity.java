@@ -38,6 +38,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
     private volatile int activePort = ConnectionConfig.DEFAULT_PORT;
     private Thread connectorThread;
     private int currentLight = 1;
+    private int currentFont = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -53,6 +54,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
         view = new DashboardView(this, this);
         setContentView(view);
         applyLight(config.getLightMode(), false);
+        applyFont(config.getFontMode(), false);
 
         audio = new AudioBridge(new AudioBridge.Listener() {
             @Override
@@ -186,9 +188,15 @@ public class MainActivity extends Activity implements DashboardView.Actions {
                         if (line == null) break;
                         JSONObject data = new JSONObject(line);
                         JSONObject cmd = data.optJSONObject("cmd");
-                        if (cmd != null && !cmd.isNull("light")) {
-                            int remoteLight = cmd.optInt("light", currentLight);
-                            runOnUiThread(() -> applyLight(remoteLight, false));
+                        if (cmd != null) {
+                            if (!cmd.isNull("light")) {
+                                int remoteLight = cmd.optInt("light", currentLight);
+                                runOnUiThread(() -> applyLight(remoteLight, false));
+                            }
+                            if (!cmd.isNull("font")) {
+                                int remoteFont = cmd.optInt("font", currentFont);
+                                runOnUiThread(() -> applyFont(remoteFont, false));
+                            }
                         }
                         runOnUiThread(() -> view.updateFrame(data));
 
@@ -222,6 +230,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
             JSONObject obj = new JSONObject();
             obj.put("bat", bat);
             obj.put("light", currentLight);
+            obj.put("font", currentFont);
             OutputStream out = s.getOutputStream();
             out.write((obj.toString() + "\n").getBytes("UTF-8"));
             out.flush();
@@ -251,9 +260,28 @@ public class MainActivity extends Activity implements DashboardView.Actions {
         }
     }
 
+    private void applyFont(int index, boolean notifyDaemon) {
+        if (index < 0 || index > 2) index = 0;
+        currentFont = index;
+        config.setFontMode(index);
+        view.setFontMode(index);
+
+        if (notifyDaemon) {
+            Socket s = statusSocket;
+            if (s != null) {
+                new Thread(() -> sendPhoneReport(s)).start();
+            }
+        }
+    }
+
     @Override
     public void onCycleLight() {
         applyLight((currentLight + 1) % 3, true);
+    }
+
+    @Override
+    public void onCycleFont() {
+        applyFont((currentFont + 1) % 3, true);
     }
 
     @Override
