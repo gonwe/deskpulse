@@ -51,18 +51,37 @@ deskpulse/
 
 ## 快速开始
 
-### 1. 安装电脑端守护进程与 KDE Plasma 6 插件
+### 一行命令安装（推荐）
 
-依赖：`go >= 1.24`、`adb`（Android Platform Tools）、`pipewire`（`pw-cat`）；KDE 插件需要 Plasma 6（`kpackagetool6`）。
+在 Ubuntu 22.04 / 24.04 / 26.04、Debian 12 / 13、deepin 23 / 25、UOS V25、Arch Linux（及衍生版）、Fedora、openSUSE Tumbleweed 上，在终端里运行：
 
 ```bash
-chmod +x scripts/install.sh
-./scripts/install.sh
+curl -fsSL https://raw.githubusercontent.com/gonwe/deskpulse/main/install.sh | bash
 ```
 
-安装完成后：
-- 在 KDE 面板右键 → **添加或管理部件** → 搜索 **DeskPulse** 添加到面板即可使用。
-- 常用命令行：
+安装脚本会自动完成：
+1. 按发行版自动补全缺失的运行依赖（`adb`、`pipewire` / `pw-cat`、`curl`、`unzip`；可加 `--skip-deps` 跳过）。
+2. 优先从最新 GitHub Release 下载对应架构（`amd64` / `arm64`）预编译单二进制、Android APK 与 KDE 部件；若尚未发布 Release 则自动回退源码编译。
+3. **KDE 深度适配**：
+   - **KDE Plasma 6**：自动通过 `kpackagetool6` 安装/升级 **DeskPulse** 面板部件并刷新 `kbuildsycoca6` 菜单缓存；右键桌面面板 → **添加或管理部件** → 搜索 **DeskPulse** 即可拖入面板。
+   - **KDE Plasma 5 / GNOME / Hyprland / XFCE**：自动跳过 Plasma 6 部件，原生 **StatusNotifierItem 系统托盘图标** 与 **内嵌 Web 设置弹窗** 照常完整可用。
+4. 安装并启动 `systemd --user` 服务（`deskpulse.service`）与桌面应用菜单入口。
+
+一行命令卸载（保留 `~/.config/deskpulse` 用户配置）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gonwe/deskpulse/main/install.sh | bash -s -- --uninstall
+```
+
+### 从源码本地安装
+
+```bash
+git clone https://github.com/gonwe/deskpulse.git
+cd deskpulse
+./install.sh --local
+```
+
+常用命令行：
 
 ```bash
 deskpulse status               # 查看在线状态、局域网 IP 与配对 Token
