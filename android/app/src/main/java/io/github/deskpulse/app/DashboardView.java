@@ -37,7 +37,7 @@ public final class DashboardView extends View {
     private final Typeface clearText = Typeface.create(Typeface.SANS_SERIF, 600, false);
     private final Typeface condensedBold = Typeface.create("sans-serif-condensed", Typeface.BOLD);
     private final Typeface evaDisplay;
-    private final Typeface evaSerif = Typeface.create(Typeface.SERIF, 900, false);
+    private final Typeface evaMing;
     private final Typeface indDisplay;
     private final Typeface indMono;
     private final Typeface indCjk = Typeface.create(Typeface.SANS_SERIF, 700, false);
@@ -61,6 +61,7 @@ public final class DashboardView extends View {
         super(context);
         this.actions = actions;
         this.evaDisplay = loadAssetFont(context, "fonts/eva_display.ttf", condensedBold);
+        this.evaMing = loadAssetFont(context, "fonts/eva_ming_sc.otf", Typeface.create(Typeface.SERIF, 900, false));
         this.indDisplay = loadAssetFont(context, "fonts/industrial_display.ttf", condensedBold);
         this.indMono = loadAssetFont(context, "fonts/industrial_mono.ttf", Typeface.MONOSPACE);
         setLight(1);
@@ -152,7 +153,7 @@ public final class DashboardView extends View {
         p.setFakeBoldText(false);
 
         if (fontMode == 1) {
-            // EVA / NERV MAGI style: ultra-condensed heavy numerals + Matisse-squeezed bold serif CJK
+            // EVA / NERV MAGI style: Anton heavy condensed numerals + genuine Eva-Ming-SC Heavy (Matisse-squeezed)
             boolean cjk = hasCJK(text);
             if (size >= 30 && !cjk) {
                 p.setTypeface(evaDisplay);
@@ -160,10 +161,9 @@ public final class DashboardView extends View {
                 p.setLetterSpacing(-0.015f);
                 p.setTextSize(size * 0.96f);
             } else {
-                p.setTypeface(evaSerif);
-                p.setFakeBoldText(true);
-                p.setTextScaleX(cjk ? 0.78f : 0.84f);
-                p.setLetterSpacing(-0.025f);
+                p.setTypeface(evaMing);
+                p.setTextScaleX(cjk ? 0.80f : 0.86f);
+                p.setLetterSpacing(-0.02f);
                 p.setTextSize(size < 30 ? size + 1.5f : size);
             }
             return;
