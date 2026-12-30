@@ -1,0 +1,446 @@
+package io.github.deskpulse.app;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.os.BatteryManager;
+import android.view.MotionEvent;
+import android.view.View;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+public final class DashboardView extends View {
+    public interface Actions {
+        void onCycleLight();
+        void onToggleMic();
+        void onToggleSpeaker();
+        void onOpenSettings();
+        void onReconnectNow();
+    }
+
+    private static final String[] LIGHT_NAMES = {"标准", "护眼", "夜间"};
+    private static final int[][] PALETTES = {
+            // white, grey, line, orange, green, bg, face, red
+            {0xfff4f3eb, 0xffa8b2b2, 0xff343b3d, 0xffff9a3c, 0xff62dfbf, 0xff101415, 0xff191f21, 0xffff694e},
+            {0xfff6e9d4, 0xffe1d5c1, 0xff413c34, 0xfff6ad62, 0xffb5daa6, 0xff111210, 0xff1e1e1b, 0xffff8e70},
+            {0xffc99c6e, 0xffaa8a69, 0xff36291e, 0xffd28a49, 0xffb4a36c, 0xff100d0a, 0xff1b1611, 0xffdf7351}
+    };
+
+    private final Actions actions;
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+    private final Typeface clearText = Typeface.create(Typeface.SANS_SERIF, 600, false);
+    private final Typeface condensedBold = Typeface.create("sans-serif-condensed", Typeface.BOLD);
+    private final int[][] hist = new int[4][60];
+
+    private int white, grey, line, orange, green, bg, face, red;
+    private int light = 1;
+    private boolean micOn = false;
+    private boolean speakerOn = false;
+    private boolean connected = false;
+    private String statusMessage = "正在连接电脑...";
+
+    private JSONObject frame;
+    private JSONObject sys;
+    private JSONObject wx;
+    private JSONObject quota;
+    private JSONArray top;
+
+    public DashboardView(Context context, Actions actions) {
+        super(context);
+        this.actions = actions;
+        setLight(1);
+    }
+
+    public void setLight(int index) {
+        if (index < 0 || index >= PALETTES.length) index = 1;
+        light = index;
+        int[] c = PALETTES[index];
+        white = c[0];
+        grey = c[1];
+        line = c[2];
+        orange = c[3];
+        green = c[4];
+        bg = c[5];
+        face = c[6];
+        red = c[7];
+        invalidate();
+    }
+
+    public void setAudioState(boolean mic, boolean speaker) {
+        this.micOn = mic;
+        this.speakerOn = speaker;
+        postInvalidate();
+    }
+
+    public void setConnectionStatus(boolean connected, String msg) {
+        this.connected = connected;
+        this.statusMessage = msg == null ? "" : msg;
+        postInvalidate();
+    }
+
+    public void updateFrame(JSONObject f) {
+        this.frame = f;
+        this.sys = f.optJSONObject("sys");
+        this.wx = f.optJSONObject("wx");
+        this.quota = f.optJSONObject("quota");
+        this.top = sys != null ? sys.optJSONArray("top") : null;
+        this.connected = true;
+
+        if (sys != null) {
+            double ramTot = sys.optDouble("ram_total_gb", 1.0);
+            int ramPct = ramTot > 0 ? (int) Math.round(100.0 * sys.optDouble("ram_used_gb", 0.0) / ramTot) : 0;
+            int[] vals = {
+                    (int) Math.round(sys.optDouble("cpu", 0)),
+                    sys.isNull("gpu_util") ? 0 : (int) Math.round(sys.optDouble("gpu_util", 0)),
+                    ramPct,
+                    Math.max(0, (int) Math.round(sys.optDouble("net_down_bps", 0)))
+            };
+            for (int i = 0; i < 4; i++) {
+                int[] h = hist[i];
+                System.arraycopy(h, 1, h, 0, 59);
+                h[59] = vals[i];
+            }
+        }
+        invalidate();
+    }
+
+    private void rect(Canvas c, float x, float y, float w, float h, int col) {
+        p.setColor(col);
+        c.drawRect(x, y, x + w, y + h, p);
+    }
+
+    private void font(float size) {
+        boolean small = light == 1 && size < 30;
+        p.setTypeface(size >= 30 ? condensedBold : (small ? clearText : Typeface.MONOSPACE));
+        p.setTextSize(small ? size + (size <= 17 ? 2 : 1) : size);
+    }
+
+    private void txt(Canvas c, String s, float x, float y, float size, int col) {
+        txt(c, s, x, y, size, col, 999f);
+    }
+
+    private void txt(Canvas c, String s, float x, float y, float size, int col, float maxWidth) {
+        font(size);
+        p.setColor(col);
+        float w = p.measureText(s);
+        if (w > maxWidth && maxWidth > 0) {
+            p.setTextSize(p.getTextSize() * maxWidth / w);
+        }
+        c.drawText(s, x, y, p);
+    }
+
+    private void right(Canvas c, String s, float x, float y, float size, int col, float maxWidth) {
+        p.setTextAlign(Paint.Align.RIGHT);
+        txt(c, s, x, y, size, col, maxWidth);
+        p.setTextAlign(Paint.Align.LEFT);
+    }
+
+    private static String fmt(String f, Object... args) {
+        return String.format(Locale.US, f, args);
+    }
+
+    private static String rate(double n) {
+        if (n < 0) return "—";
+        if (n >= 1048576.0) return fmt("%.1f MB/s", n / 1048576.0);
+        if (n >= 1024.0) return Math.round(n / 1024.0) + " KB/s";
+        return Math.round(n) + " B/s";
+    }
+
+    private static String val(int n, String unit) {
+        return n < 0 ? "—" : (n + unit);
+    }
+
+    private static String wxDesc(int code) {
+        if (code < 0) return "暂无天气";
+        if (code == 0) return "晴";
+        if (code <= 2) return "多云";
+        if (code == 3) return "阴";
+        if (code < 50) return "雾";
+        if (code < 70) return "雨";
+        if (code < 80) return "雪";
+        if (code < 85) return "阵雨";
+        if (code < 90) return "阵雪";
+        return "雷雨";
+    }
+
+    private void card(Canvas c, int x, int y, int h, int col) {
+        rect(c, x, y, 270, h, face);
+        rect(c, x, y, 38, 3, col);
+    }
+
+    private int batteryPercent() {
+        BatteryManager bm = (BatteryManager) getContext().getSystemService(Context.BATTERY_SERVICE);
+        if (bm == null) return -1;
+        return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+        c.drawColor(bg);
+        c.scale(getWidth() / 1200f, getHeight() / 540f);
+
+        if (frame == null || sys == null) {
+            drawWaitingScreen(c);
+            return;
+        }
+
+        drawClock(c);
+        drawMiddle(c);
+        drawProcesses(c);
+        drawStats(c);
+        drawBottomBar(c);
+    }
+
+    private void drawWaitingScreen(Canvas c) {
+        Date now = new Date();
+        for (int i = 0; i < 4; i++) rect(c, 48 + 7 * i, 29, 4, 18, orange);
+        txt(c, "DESKPULSE", 86, 45, 18, white);
+        int bat = batteryPercent();
+        txt(c, "OFFLINE" + (bat >= 0 ? (" · " + bat + "%") : ""), 240, 45, 17, orange);
+
+        txt(c, fmt("%tH:%<tM", now), 48, 220, 151, white);
+        txt(c, fmt("%tS", now), 402, 161, 55, orange);
+        txt(c, new SimpleDateFormat("MM月dd日 EEEE", Locale.CHINA).format(now), 54, 270, 26, grey);
+
+        // Connection status card on right
+        rect(c, 600, 96, 550, 260, face);
+        rect(c, 600, 96, 56, 4, orange);
+        txt(c, "等待连接电脑端服务", 632, 152, 26, white);
+        txt(c, statusMessage, 632, 198, 17, grey, 490);
+        txt(c, "USB 接入后自动配对，或点击下方「连接设置」填写局域网 IP 与 Token", 632, 236, 15, grey, 490);
+
+        // Two interactive buttons inside waiting card
+        rect(c, 632, 278, 220, 48, orange);
+        txt(c, "连接设置", 704, 309, 19, bg);
+
+        rect(c, 876, 278, 220, 48, line);
+        txt(c, "立即重连", 948, 309, 19, white);
+
+        // Bottom display button still works offline
+        rect(c, 563, 499, 188, 39, line);
+        txt(c, "显示", 575, 525, 17, grey);
+        right(c, LIGHT_NAMES[light] + "  ›", 739, 525, 17, light == 0 ? white : orange, 110);
+    }
+
+    private void drawClock(Canvas c) {
+        Date now = new Date();
+        int bat = batteryPercent();
+        for (int i = 0; i < 4; i++) rect(c, 48 + 7 * i, 29, 4, 18, orange);
+        String host = sys.optString("host", "DESKPULSE").toUpperCase(Locale.ROOT);
+        txt(c, host, 86, 45, 18, white, 146);
+
+        String routeLabel = connected ? frame.optString("route", "USB") : "重连中";
+        int routeCol = connected ? green : orange;
+        txt(c, routeLabel + (bat >= 0 ? (" · " + bat + "%") : ""), 240, 45, 17, routeCol, 130);
+
+        if (quota != null && quota.optBoolean("enabled", false)) {
+            JSONObject q1 = quota.optJSONObject("primary");
+            JSONObject q2 = quota.optJSONObject("secondary");
+            StringBuilder sb = new StringBuilder();
+            if (q1 != null) {
+                sb.append(q1.optString("label", "Q1")).append(" 余 ").append(val(q1.optInt("remaining", -1), "%"));
+            }
+            if (q2 != null) {
+                if (sb.length() > 0) sb.append("  ");
+                sb.append(q2.optString("label", "Q2")).append(" ").append(val(q2.optInt("remaining", -1), "%"));
+            }
+            if (sb.length() > 0) {
+                right(c, sb.toString(), 579, 45, 16, grey, 210);
+            }
+        }
+
+        txt(c, fmt("%tH:%<tM", now), 39, 191, 151, white);
+        txt(c, fmt("%tS", now), 393, 132, 55, orange);
+        txt(c, new SimpleDateFormat("MM月dd日 EEEE", Locale.CHINA).format(now), 50, 237, 26, white);
+        rect(c, 48, 257, 529, 1, line);
+
+        if (wx == null || wx.optInt("code", -1) < 0) {
+            txt(c, "天气数据等待更新", 49, 308, 20, grey);
+            return;
+        }
+        txt(c, wx.optInt("temp") + "°", 47, 320, 54, white);
+        txt(c, wxDesc(wx.optInt("code", -1)) + " · " + wx.optString("city", ""), 164, 307, 23, white, 190);
+        right(c, "↑" + wx.optInt("high") + "° ↓" + wx.optInt("low") + "°  体感 " + wx.optInt("feels") + "°",
+                577, 307, 19, grey, 220);
+    }
+
+    private void drawMiddle(Canvas c) {
+        int aqi = wx != null ? wx.optInt("aqi", -1) : -1;
+        int col = aqi < 0 ? grey : aqi > 80 ? red : aqi > 40 ? orange : green;
+        card(c, 600, 18, 152, col);
+        txt(c, "空气质量", 616, 49, 18, white);
+        right(c, "EU AQI", 852, 49, 15, grey, 90);
+        txt(c, val(aqi, ""), 613, 109, 59, col);
+        String aqiDesc = aqi < 0 ? "等待更新" : aqi <= 20 ? "优" : aqi <= 40 ? "良" : aqi <= 60 ? "中等" : aqi <= 80 ? "较差" : aqi <= 100 ? "很差" : "极差";
+        right(c, aqiDesc, 852, 102, 22, col, 120);
+        rect(c, 616, 119, 238, 1, line);
+        int pm25 = wx != null ? wx.optInt("pm25", -1) : -1;
+        int pm10 = wx != null ? wx.optInt("pm10", -1) : -1;
+        int o3 = wx != null ? wx.optInt("o3", -1) : -1;
+        txt(c, "PM2.5 " + val(pm25, "") + "  PM10 " + val(pm10, "") + "  O₃ " + val(o3, ""), 615, 149, 15, grey, 240);
+
+        boolean showQuota = quota != null && quota.optBoolean("enabled", false) && quota.optJSONObject("primary") != null;
+        if (showQuota) {
+            JSONObject q1 = quota.optJSONObject("primary");
+            int rem = q1.optInt("remaining", -1);
+            card(c, 600, 180, 152, orange);
+            txt(c, q1.optString("label", "QUOTA"), 616, 212, 19, white, 110);
+            right(c, q1.optString("window", "剩余额度"), 852, 212, 16, grey, 140);
+            txt(c, val(rem, "%"), 614, 267, 49, white);
+            long resetAt = q1.optLong("resets_at", 0);
+            if (resetAt > 0) {
+                long mins = Math.max(0, (resetAt - System.currentTimeMillis()) / 60000);
+                right(c, fmt("%tH:%<tM 重置", new Date(resetAt)), 852, 246, 16, white, 120);
+                right(c, fmt("还需 %d时%02d分", mins / 60, mins % 60), 852, 272, 15, grey, 120);
+            }
+            for (int i = 0; i < 40; i++) {
+                rect(c, 616 + i * 6, 294, 4, 18, (rem >= 0 && i * 2.5 < rem) ? orange : line);
+            }
+        } else {
+            // Standalone system disk/network card when AI quota is disabled
+            int disk = sys.optInt("disk", 0);
+            card(c, 600, 180, 152, green);
+            txt(c, "根分区占用", 616, 212, 18, white);
+            right(c, sys.optString("net_iface", "LINUX"), 852, 212, 15, grey, 110);
+            txt(c, disk + "%", 614, 267, 49, disk >= 90 ? red : white);
+            int mins = sys.optInt("up", 0) / 60;
+            right(c, fmt("已运行 %d:%02d", mins / 60, mins % 60), 852, 250, 16, grey, 130);
+            if (!sys.isNull("ping_ms")) {
+                right(c, "延迟 " + sys.optInt("ping_ms") + " ms", 852, 274, 15, grey, 120);
+            }
+            for (int i = 0; i < 40; i++) {
+                rect(c, 616 + i * 6, 294, 4, 18, (i * 2.5 < disk) ? (disk >= 90 ? red : green) : line);
+            }
+        }
+    }
+
+    private void drawProcesses(Canvas c) {
+        card(c, 880, 18, 314, green);
+        txt(c, "CPU 占用排行", 897, 50, 18, white);
+        right(c, (int) Math.round(sys.optDouble("cpu", 0)) + "%", 1134, 50, 18, green, 60);
+        rect(c, 897, 62, 236, 1, line);
+        if (top == null || top.length() == 0) {
+            txt(c, "等待进程数据", 898, 111, 17, grey);
+            return;
+        }
+        int count = Math.min(top.length(), 9);
+        for (int i = 0; i < count; i++) {
+            JSONObject row = top.optJSONObject(i);
+            if (row == null) continue;
+            int y = 89 + 28 * i;
+            txt(c, "0" + (i + 1), 896, y, 14, i < 3 ? green : grey);
+            String name = row.optString("name", "");
+            font(17);
+            int end = p.breakText(name, true, light == 1 ? 130 : 145, null);
+            txt(c, end < name.length() ? name.substring(0, end) + "…" : name, 925, y, 17, white);
+            right(c, fmt("%.1f%%", row.optDouble("cpu", 0)), 1134, y, 16, grey, 60);
+        }
+    }
+
+    private void drawStats(Canvas c) {
+        String[] titles = {"CPU", "GPU", "内存", "网络 ↓"};
+        int cpuTemp = sys.isNull("cpu_temp") ? -1 : (int) Math.round(sys.optDouble("cpu_temp"));
+        int gpuTemp = sys.isNull("gpu_temp") ? -1 : (int) Math.round(sys.optDouble("gpu_temp"));
+        int gpuPow = sys.isNull("gpu_power") ? -1 : (int) Math.round(sys.optDouble("gpu_power"));
+        int gpuUtil = sys.isNull("gpu_util") ? -1 : (int) Math.round(sys.optDouble("gpu_util"));
+        int pingMs = sys.isNull("ping_ms") ? -1 : sys.optInt("ping_ms");
+
+        String[] sub = {
+                val(cpuTemp, "°C"),
+                val(gpuTemp, "°C") + "  " + val(gpuPow, " W"),
+                fmt("%.1f / %d GB", sys.optDouble("ram_used_gb", 0), Math.round(sys.optDouble("ram_total_gb", 0))),
+                "↑ " + rate(sys.optDouble("net_up_bps", -1)) + "  " + val(pingMs, " ms")
+        };
+
+        for (int i = 0; i < 4; i++) {
+            int x = 40 + i * 280;
+            int col = i < 2 ? orange : green;
+            card(c, x, 343, 151, col);
+            txt(c, titles[i], x + 15, 374, 18, col);
+            String mainVal;
+            if (i == 3) {
+                mainVal = rate(sys.optDouble("net_down_bps", -1));
+            } else if (i == 1 && gpuUtil < 0) {
+                mainVal = "—";
+            } else {
+                mainVal = hist[i][59] + "%";
+            }
+            txt(c, mainVal, x + 14, 420, i == 3 ? 34 : 43, white);
+            if (i != 3) {
+                right(c, sub[i], x + 254, 416, 16, (i == 0 && cpuTemp >= 90) ? red : grey, 140);
+            } else {
+                right(c, sub[i], x + 254, 375, 14, grey, 165);
+            }
+            for (int j = 0; j < 3; j++) rect(c, x + 15, 438 + j * 19, 240, 1, line);
+            int max = i == 3 ? 1024 : 100;
+            for (int z : hist[i]) max = Math.max(max, z);
+            for (int k = 0; k < 60; k++) {
+                float h = Math.max(1f, 41f * hist[i][k] / max);
+                rect(c, x + 15 + k * 4, 479 - h, 2.8f, h, col);
+            }
+        }
+    }
+
+    private void drawButton(Canvas c, int x, int w, String name, String state, boolean on) {
+        rect(c, x, 499, w, 39, on ? green : line);
+        txt(c, name, x + 12, 525, 17, on ? bg : white);
+        right(c, state, x + w - 13, 525, 17, on ? bg : grey, 70);
+    }
+
+    private void drawBottomBar(Canvas c) {
+        int mins = sys.optInt("up", 0) / 60;
+        String host = sys.optString("host", "DESKPULSE").toUpperCase(Locale.ROOT);
+        txt(c, fmt("%s  ·  根分区 %d%%  ·  运行 %02d:%02d", host, sys.optInt("disk", 0), mins / 60, mins % 60),
+                47, 523, 15, grey, 410);
+
+        // Settings button
+        rect(c, 466, 499, 86, 39, line);
+        txt(c, "连接", 491, 525, 16, white);
+
+        // Display theme button
+        rect(c, 563, 499, 188, 39, line);
+        txt(c, "显示", 575, 525, 17, grey);
+        right(c, LIGHT_NAMES[light] + "  ›", 739, 525, 17, light == 0 ? white : orange, 100);
+
+        drawButton(c, 763, 188, "麦克风  IN", micOn ? "ON" : "OFF", micOn);
+        drawButton(c, 962, 188, "扬声器 OUT", speakerOn ? "ON" : "OFF", speakerOn);
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        if (e.getAction() != MotionEvent.ACTION_UP) {
+            return true;
+        }
+        float x = e.getX() * 1200f / Math.max(1, getWidth());
+        float y = e.getY() * 540f / Math.max(1, getHeight());
+
+        if (frame == null || sys == null) {
+            if (y >= 270 && y <= 334) {
+                if (x >= 630 && x <= 855) {
+                    actions.onOpenSettings();
+                    return true;
+                }
+                if (x >= 872 && x <= 1100) {
+                    actions.onReconnectNow();
+                    return true;
+                }
+            }
+            if (y >= 494 && x >= 563 && x <= 751) {
+                actions.onCycleLight();
+            }
+            return true;
+        }
+
+        if (y >= 494) {
+            if (x >= 466 && x <= 552) actions.onOpenSettings();
+            else if (x >= 563 && x <= 751) actions.onCycleLight();
+            else if (x >= 763 && x <= 951) actions.onToggleMic();
+            else if (x >= 962 && x <= 1150) actions.onToggleSpeaker();
+        }
+        return true;
+    }
+}

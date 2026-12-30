@@ -1,0 +1,24 @@
+# Build outputs
+/dist/
+/daemon/deskpulse
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/.idea/
+*.apk
+*.aab
+*.plasmoid
+
+# Signing keys & secrets (NEVER commit)
+*.jks
+*.keystore
+*.p12
+*.pem
+keystore.properties
+pwd
+
+# OS / Editor
+.DS_Store
+*.swp
+*~

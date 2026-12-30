@@ -1,0 +1,19 @@
+{
+  "KPackageStructure": "Plasma/Applet",
+  "KPlugin": {
+    "Authors": [
+      {
+        "Name": "DeskPulse Contributors"
+      }
+    ],
+    "Category": "System Information",
+    "Description": "Control and monitor DeskPulse Android telemetry dashboard & virtual audio bridge",
+    "Icon": "phone",
+    "Id": "io.github.deskpulse.plasmoid",
+    "License": "MIT",
+    "Name": "DeskPulse",
+    "Version": "0.1.0",
+    "Website": "https://github.com/gonwe/deskpulse"
+  },
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

@@ -1,0 +1,206 @@
+package config
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+)
+
+const (
+	DefaultStreamPort  = 15954
+	DefaultControlPort = 15955
+)
+
+type WeatherConfig struct {
+	Enabled bool    `json:"enabled"`
+	City    string  `json:"city"`
+	Lat     float64 `json:"lat"`
+	Lon     float64 `json:"lon"`
+}
+
+type QuotaConfig struct {
+	Enabled       bool   `json:"enabled"`
+	Primary       string `json:"primary"`        // "codex", "antigravity", "command", or ""
+	Secondary     string `json:"secondary"`      // "antigravity", "codex", "command", or ""
+	Command       string `json:"command"`        // optional custom command returning JSON
+	RefreshSec    int    `json:"refresh_sec"`    // default 60
+	CodexPath     string `json:"codex_path"`     // optional override
+	AntigravityPath string `json:"antigravity_path"` // optional override
+}
+
+type Config struct {
+	Mode          string        `json:"mode"`           // "auto", "usb", "wifi", "off"
+	DeviceSerial  string        `json:"device_serial"`  // empty = auto-detect first ADB device
+	StreamPort    int           `json:"stream_port"`    // TCP data/audio port (default 15954)
+	ControlPort   int           `json:"control_port"`   // Local HTTP API port for CLI/Plasmoid (default 15955)
+	AllowLAN      bool          `json:"allow_lan"`      // Bind stream port on 0.0.0.0 for direct Wi-Fi
+	Token         string        `json:"token"`          // Shared 32-hex auth token
+	HostLabel     string        `json:"host_label"`     // Optional display label (empty = hostname)
+	NetInterface  string        `json:"net_interface"`  // Empty = auto-detect active non-loopback NIC
+	PingHost      string        `json:"ping_host"`      // Empty = disable ping (default "223.5.5.5")
+	Weather       WeatherConfig `json:"weather"`
+	Quota         QuotaConfig   `json:"quota"`
+}
+
+type Store struct {
+	mu   sync.RWMutex
+	path string
+	cfg  Config
+}
+
+func ConfigDir() (string, error) {
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		return filepath.Join(xdg, "deskpulse"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".config", "deskpulse"), nil
+}
+
+func CacheDir() (string, error) {
+	if xdg := os.Getenv("XDG_CACHE_HOME"); xdg != "" {
+		return filepath.Join(xdg, "deskpulse"), nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, ".cache", "deskpulse"), nil
+}
+
+func DefaultPath() (string, error) {
+	dir, err := ConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "config.json"), nil
+}
+
+func GenerateToken() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func Default() Config {
+	return Config{
+		Mode:        "auto",
+		StreamPort:  DefaultStreamPort,
+		ControlPort: DefaultControlPort,
+		AllowLAN:    true,
+		Token:       GenerateToken(),
+		PingHost:    "223.5.5.5",
+		Weather: WeatherConfig{
+			Enabled: true,
+			City:    "成都",
+			Lat:     30.6586,
+			Lon:     104.0648,
+		},
+		Quota: QuotaConfig{
+			Enabled:    true,
+			Primary:    "codex",
+			Secondary:  "antigravity",
+			RefreshSec: 60,
+		},
+	}
+}
+
+func (c *Config) normalize() {
+	switch c.Mode {
+	case "auto", "usb", "wifi", "off":
+	default:
+		c.Mode = "auto"
+	}
+	if c.StreamPort <= 0 || c.StreamPort > 65535 {
+		c.StreamPort = DefaultStreamPort
+	}
+	if c.ControlPort <= 0 || c.ControlPort > 65535 {
+		c.ControlPort = DefaultControlPort
+	}
+	if len(c.Token) < 16 {
+		c.Token = GenerateToken()
+	}
+	if c.Quota.RefreshSec < 15 {
+		c.Quota.RefreshSec = 60
+	}
+}
+
+func Load(path string) (*Store, error) {
+	if path == "" {
+		var err error
+		path, err = DefaultPath()
+		if err != nil {
+			return nil, err
+		}
+	}
+	cfg := Default()
+	needSave := false
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			needSave = true
+		} else {
+			return nil, err
+		}
+	} else {
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return nil, err
+		}
+	}
+	prevToken := cfg.Token
+	cfg.normalize()
+	if cfg.Token != prevToken {
+		needSave = true
+	}
+
+	s := &Store{path: path, cfg: cfg}
+	if needSave {
+		if err := s.saveLocked(); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func (s *Store) Path() string {
+	return s.path
+}
+
+func (s *Store) Get() Config {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfg
+}
+
+func (s *Store) Update(fn func(*Config)) (Config, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(&s.cfg)
+	s.cfg.normalize()
+	if err := s.saveLocked(); err != nil {
+		return s.cfg, err
+	}
+	return s.cfg, nil
+}
+
+func (s *Store) saveLocked() error {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(s.cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	raw = append(raw, '\n')
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}

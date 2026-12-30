@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeskPulse 设置与状态</title>
+<style>
+  :root {
+    --bg: #111210;
+    --card: #1b1c19;
+    --line: #34332d;
+    --text: #f3eadb;
+    --muted: #b6aa97;
+    --accent: #f6ad62;
+    --ok: #8fd48b;
+    --danger: #f07b67;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 16px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Noto Sans CJK SC", sans-serif;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 680px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  .header {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 14px 16px; background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--radius); border-top: 3px solid var(--accent);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .bars { display: flex; gap: 3px; }
+  .bars span { width: 4px; height: 22px; background: var(--accent); border-radius: 1px; }
+  .title { font-size: 18px; font-weight: 700; letter-spacing: .4px; }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px;
+    border-radius: 999px; font-size: 12px; font-weight: 600;
+    background: rgba(182, 170, 151, .14); color: var(--muted);
+  }
+  .pill.ok { background: rgba(143, 212, 139, .18); color: var(--ok); }
+  .pill.off { background: rgba(240, 123, 103, .16); color: var(--danger); }
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 14px 16px; display: flex; flex-direction: column; gap: 12px;
+  }
+  .card-title {
+    font-size: 13px; font-weight: 700; color: var(--accent);
+    text-transform: uppercase; letter-spacing: .5px;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 6px; width: 100%; }
+  button {
+    cursor: pointer; border: 1px solid var(--line); background: #262621; color: var(--text);
+    padding: 8px 12px; border-radius: 7px; font-size: 13px; font-weight: 600;
+    transition: background .15s, border-color .15s;
+  }
+  button:hover { background: #303029; border-color: #555248; }
+  button.primary { background: var(--accent); color: #161512; border-color: var(--accent); }
+  button.primary:hover { filter: brightness(1.06); }
+  button.active { background: var(--ok); color: #121511; border-color: var(--ok); }
+  button.danger { background: rgba(240, 123, 103, .15); color: var(--danger); border-color: rgba(240, 123, 103, .45); }
+  button.danger:hover { background: rgba(240, 123, 103, .28); }
+  button.sm { padding: 5px 10px; font-size: 12px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+  }
+  .stat {
+    background: #141512; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px;
+  }
+  .stat .k { font-size: 11px; color: var(--muted); }
+  .stat .v { font-size: 16px; font-weight: 700; margin-top: 2px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field.full { grid-column: 1 / -1; }
+  label { font-size: 12px; color: var(--muted); }
+  input[type="text"], input[type="number"], select {
+    width: 100%; background: #141512; color: var(--text); border: 1px solid var(--line);
+    border-radius: 6px; padding: 7px 10px; font-size: 13px; outline: none;
+  }
+  input:focus, select:focus { border-color: var(--accent); }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+  .check input { width: 16px; height: 16px; accent-color: var(--accent); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .pair-box {
+    background: #141512; border: 1px solid var(--line); border-radius: 7px;
+    padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .pair-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
+  .geo-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .toast {
+    position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    background: var(--accent); color: #161512; padding: 8px 16px; border-radius: 999px;
+    font-weight: 700; font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  .toast.show { opacity: 1; }
+  @media (max-width: 560px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div class="brand">
+      <div class="bars"><span></span><span></span><span></span></div>
+      <div>
+        <div class="title">DeskPulse</div>
+        <div class="sub" id="subtitle">正在读取服务状态...</div>
+      </div>
+    </div>
+    <div class="pill" id="statusPill">连接中</div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>快捷控制</span>
+      <span id="audioBadge" style="color:var(--muted);font-weight:500;text-transform:none">麦克风 关 · 扬声器 关</span>
+    </div>
+    <div class="row">
+      <button class="primary" style="flex:1" onclick="launchPhone()">唤醒 / 启动手机仪表盘 (ADB)</button>
+      <button class="danger" onclick="quitDaemon()">退出服务</button>
+    </div>
+    <div>
+      <label style="display:block;margin-bottom:5px">连接模式</label>
+      <div class="seg" id="modeSeg">
+        <button data-mode="auto" onclick="setMode('auto')">自动</button>
+        <button data-mode="usb" onclick="setMode('usb')">仅 USB</button>
+        <button data-mode="wifi" onclick="setMode('wifi')">仅无线</button>
+        <button data-mode="off" onclick="setMode('off')">停用</button>
+      </div>
+    </div>
+    <div>
+      <label style="display:block;margin-bottom:5px">手机显示主题</label>
+      <div class="seg" id="lightSeg">
+        <button data-light="0" onclick="setLight(0)">标准</button>
+        <button data-light="1" onclick="setLight(1)">护眼</button>
+        <button data-light="2" onclick="setLight(2)">夜间</button>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">CPU</div><div class="v" id="sCpu">—</div></div>
+      <div class="stat"><div class="k">GPU</div><div class="v" id="sGpu">—</div></div>
+      <div class="stat"><div class="k">内存</div><div class="v" id="sRam">—</div></div>
+      <div class="stat"><div class="k">天气</div><div class="v" id="sWx">—</div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title"><span>局域网 Wi-Fi 配对信息</span></div>
+    <div class="pair-box">
+      <div class="pair-line">
+        <span>局域网地址：<strong class="mono" id="pIps">—</strong></span>
+        <button class="sm" onclick="copyIP()">复制 IP</button>
+      </div>
+      <div class="pair-line">
+        <span>配对 Token：<strong class="mono" id="pToken">—</strong></span>
+        <div class="row">
+          <button class="sm" onclick="copyToken()">复制 Token</button>
+          <button class="sm danger" onclick="rotateToken()">轮换</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title"><span>服务端设置</span></div>
+    <div class="grid">
+      <div class="field">
+        <label>自定义主机名（留空用系统名）</label>
+        <input id="fHost" type="text" placeholder="例如 MY-LINUX">
+      </div>
+      <div class="field">
+        <label>指定 ADB 设备（留空自动）</label>
+        <select id="fSerial"><option value="">自动匹配首台设备</option></select>
+      </div>
+      <div class="field">
+        <label>监控网卡（留空自动识别）</label>
+        <input id="fNet" type="text" placeholder="例如 enp6s0 / wlan0">
+      </div>
+      <div class="field">
+        <label>Ping 延迟探测地址（留空关闭）</label>
+        <input id="fPing" type="text" placeholder="223.5.5.5">
+      </div>
+
+      <div class="field full">
+        <label class="check"><input id="fWxEn" type="checkbox"> 启用天气与空气质量（Open-Meteo）</label>
+      </div>
+      <div class="field full">
+        <label>城市名称</label>
+        <div class="row">
+          <input id="fCity" type="text" style="flex:1" placeholder="输入城市名如 成都 / Shanghai">
+          <button onclick="searchCity()">查坐标</button>
+        </div>
+        <div class="geo-list" id="geoList"></div>
+      </div>
+      <div class="field">
+        <label>纬度 (Latitude)</label>
+        <input id="fLat" type="number" step="0.0001">
+      </div>
+      <div class="field">
+        <label>经度 (Longitude)</label>
+        <input id="fLon" type="number" step="0.0001">
+      </div>
+
+      <div class="field full">
+        <label class="check"><input id="fQuotaEn" type="checkbox"> 启用 AI 额度卡片（关闭后显示根分区/延迟概览）</label>
+      </div>
+      <div class="field">
+        <label>主额度采集器</label>
+        <select id="fQ1">
+          <option value="codex">Codex CLI (codex)</option>
+          <option value="antigravity">Antigravity CLI (agy)</option>
+          <option value="command">自定义命令 (JSON)</option>
+          <option value="">无</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>副额度采集器</label>
+        <select id="fQ2">
+          <option value="antigravity">Antigravity CLI (agy)</option>
+          <option value="codex">Codex CLI (codex)</option>
+          <option value="command">自定义命令 (JSON)</option>
+          <option value="">无</option>
+        </select>
+      </div>
+      <div class="field full">
+        <label>自定义额度命令（选择「自定义命令」时生效）</label>
+        <input id="fQCmd" type="text" placeholder='例如 python3 ~/my_quota.py'>
+      </div>
+
+      <div class="field full">
+        <label class="check"><input id="fLan" type="checkbox"> 允许局域网 Wi-Fi 直连（修改后需重启服务生效）</label>
+      </div>
+    </div>
+    <div class="row" style="justify-content:flex-end">
+      <button onclick="loadConfig()">重新读取</button>
+      <button class="primary" onclick="saveConfig()">保存设置</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+let lastStatus = null;
+let loadedCfg = false;
+
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(window._t);
+  window._t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+async function api(method, path, body) {
+  const opts = { method, headers: {} };
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+  return data;
+}
+
+async function refreshStatus() {
+  try {
+    const d = await api('GET', '/api/status');
+    lastStatus = d;
+    const pill = document.getElementById('statusPill');
+    const sub = document.getElementById('subtitle');
+    if (d.mode === 'off') {
+      pill.className = 'pill off';
+      pill.textContent = '已停用';
+      sub.textContent = '连接已停用';
+    } else if (d.client && d.client.connected) {
+      pill.className = 'pill ok';
+      const bat = d.client.battery >= 0 ? (' · ' + d.client.battery + '%') : '';
+      pill.textContent = '已连接 ' + (d.client.route || 'USB') + bat;
+      sub.textContent = (d.adb && d.adb.active_model ? d.adb.active_model + ' · ' : '') + '实时推送中';
+    } else {
+      pill.className = 'pill';
+      pill.textContent = '待机 (' + d.mode + ')';
+      const n = (d.adb && d.adb.devices) ? d.adb.devices.length : 0;
+      sub.textContent = n > 0 ? ('检测到 ' + n + ' 台 ADB 设备 · 点击唤醒') : '等待手机接入 USB 或局域网连接';
+    }
+
+    document.getElementById('audioBadge').textContent =
+      '麦克风 ' + (d.client && d.client.mic ? '开' : '关') +
+      ' · 扬声器 ' + (d.client && d.client.speaker ? '开' : '关');
+
+    document.querySelectorAll('#modeSeg button').forEach(b => {
+      b.classList.toggle('active', b.dataset.mode === d.mode);
+    });
+    const light = d.client ? d.client.light : 1;
+    document.querySelectorAll('#lightSeg button').forEach(b => {
+      b.classList.toggle('active', Number(b.dataset.light) === light);
+    });
+
+    if (d.sys) {
+      const ct = d.sys.cpu_temp != null ? (' ' + Math.round(d.sys.cpu_temp) + '°') : '';
+      document.getElementById('sCpu').textContent = Math.round(d.sys.cpu || 0) + '%' + ct;
+      document.getElementById('sGpu').textContent = d.sys.gpu_util != null ? (Math.round(d.sys.gpu_util) + '%') : '—';
+      document.getElementById('sRam').textContent = (d.sys.ram_used_gb || 0).toFixed(1) + '/' + Math.round(d.sys.ram_total_gb || 0) + 'G';
+    }
+    document.getElementById('sWx').textContent = d.wx ? (d.wx.city + ' ' + d.wx.temp + '°') : '—';
+
+    const ips = (d.lanIps && d.lanIps.length) ? d.lanIps.map(ip => ip + ':' + d.streamPort).join(', ') : ('端口 ' + d.streamPort);
+    document.getElementById('pIps').textContent = ips;
+    document.getElementById('pToken').textContent = d.token || '—';
+
+    // Populate ADB device options dynamically
+    const sel = document.getElementById('fSerial');
+    const curVal = sel.value;
+    const devs = (d.adb && d.adb.devices) ? d.adb.devices : [];
+    if (sel.dataset.sig !== JSON.stringify(devs)) {
+      sel.dataset.sig = JSON.stringify(devs);
+      sel.innerHTML = '<option value="">自动匹配首台设备</option>';
+      devs.forEach(dev => {
+        const opt = document.createElement('option');
+        opt.value = dev.serial;
+        opt.textContent = (dev.model || 'Android') + ' (' + dev.serial + (dev.is_usb ? ', USB' : ', Wi-Fi') + ')';
+        sel.appendChild(opt);
+      });
+      if (curVal) sel.value = curVal;
+    }
+    if (!loadedCfg) {
+      loadedCfg = true;
+      loadConfig();
+    }
+  } catch (e) {
+    const pill = document.getElementById('statusPill');
+    pill.className = 'pill off';
+    pill.textContent = '服务已断开';
+    document.getElementById('subtitle').textContent = 'DeskPulse 后台服务未运行';
+  }
+}
+
+async function loadConfig() {
+  try {
+    const c = await api('GET', '/api/config');
+    document.getElementById('fHost').value = c.host_label || '';
+    const sel = document.getElementById('fSerial');
+    if (c.device_serial && ![...sel.options].some(o => o.value === c.device_serial)) {
+      const opt = document.createElement('option');
+      opt.value = c.device_serial;
+      opt.textContent = c.device_serial;
+      sel.appendChild(opt);
+    }
+    sel.value = c.device_serial || '';
+    document.getElementById('fNet').value = c.net_interface || '';
+    document.getElementById('fPing').value = c.ping_host || '';
+    document.getElementById('fLan').checked = !!c.allow_lan;
+    if (c.weather) {
+      document.getElementById('fWxEn').checked = !!c.weather.enabled;
+      document.getElementById('fCity').value = c.weather.city || '';
+      document.getElementById('fLat').value = c.weather.lat ?? '';
+      document.getElementById('fLon').value = c.weather.lon ?? '';
+    }
+    if (c.quota) {
+      document.getElementById('fQuotaEn').checked = !!c.quota.enabled;
+      document.getElementById('fQ1').value = c.quota.primary || '';
+      document.getElementById('fQ2').value = c.quota.secondary || '';
+      document.getElementById('fQCmd').value = c.quota.command || '';
+    }
+  } catch (e) {
+    toast('读取配置失败: ' + e.message);
+  }
+}
+
+async function saveConfig() {
+  try {
+    await api('POST', '/api/config', {
+      host_label: document.getElementById('fHost').value.trim(),
+      device_serial: document.getElementById('fSerial').value.trim(),
+      net_interface: document.getElementById('fNet').value.trim(),
+      ping_host: document.getElementById('fPing').value.trim(),
+      allow_lan: document.getElementById('fLan').checked,
+      weather: {
+        enabled: document.getElementById('fWxEn').checked,
+        city: document.getElementById('fCity').value.trim(),
+        lat: parseFloat(document.getElementById('fLat').value) || 0,
+        lon: parseFloat(document.getElementById('fLon').value) || 0,
+      },
+      quota: {
+        enabled: document.getElementById('fQuotaEn').checked,
+        primary: document.getElementById('fQ1').value,
+        secondary: document.getElementById('fQ2').value,
+        command: document.getElementById('fQCmd').value.trim(),
+        refresh_sec: 60,
+      }
+    });
+    toast('设置已保存并立即生效');
+    refreshStatus();
+  } catch (e) {
+    toast('保存失败: ' + e.message);
+  }
+}
+
+async function searchCity() {
+  const q = document.getElementById('fCity').value.trim();
+  if (!q) return;
+  const list = document.getElementById('geoList');
+  list.innerHTML = '<span style="color:var(--muted);font-size:12px">查询中...</span>';
+  try {
+    const res = await api('GET', '/api/geocode?q=' + encodeURIComponent(q));
+    list.innerHTML = '';
+    if (!res.results || !res.results.length) {
+      list.innerHTML = '<span style="color:var(--muted);font-size:12px">未找到匹配城市</span>';
+      return;
+    }
+    res.results.forEach(item => {
+      const btn = document.createElement('button');
+      btn.className = 'sm';
+      btn.textContent = item.name + (item.admin1 ? ' · ' + item.admin1 : '') + ' (' + item.country + ')';
+      btn.onclick = () => {
+        document.getElementById('fCity').value = item.name;
+        document.getElementById('fLat').value = item.latitude.toFixed(4);
+        document.getElementById('fLon').value = item.longitude.toFixed(4);
+        list.innerHTML = '';
+        toast('已填入 ' + item.name + ' 坐标，请点「保存设置」');
+      };
+      list.appendChild(btn);
+    });
+  } catch (e) {
+    list.innerHTML = '<span style="color:var(--danger);font-size:12px">查询失败: ' + e.message + '</span>';
+  }
+}
+
+async function launchPhone() {
+  try { await api('POST', '/api/launch'); toast('已唤醒手机仪表盘'); refreshStatus(); }
+  catch (e) { toast('唤醒失败: ' + e.message); }
+}
+async function setMode(m) {
+  try { await api('POST', '/api/mode', { mode: m }); toast('已切换模式: ' + m.toUpperCase()); refreshStatus(); }
+  catch (e) { toast('切换失败: ' + e.message); }
+}
+async function setLight(v) {
+  try { await api('POST', '/api/light', { light: v }); toast('已切换显示主题'); refreshStatus(); }
+  catch (e) { toast('切换失败: ' + e.message); }
+}
+async function rotateToken() {
+  if (!confirm('轮换 Token 后，通过局域网连接的手机需要重新填写新 Token，确定继续？')) return;
+  try { await api('POST', '/api/token/rotate'); toast('Token 已轮换'); refreshStatus(); }
+  catch (e) { toast('轮换失败: ' + e.message); }
+}
+async function quitDaemon() {
+  if (!confirm('确定要关闭 DeskPulse 后台服务吗？')) return;
+  try { await api('POST', '/api/quit'); toast('DeskPulse 服务正在退出...'); }
+  catch (e) { toast('退出请求失败: ' + e.message); }
+}
+function copyIP() {
+  if (lastStatus && lastStatus.lanIps && lastStatus.lanIps.length) {
+    navigator.clipboard.writeText(lastStatus.lanIps[0]).then(() => toast('已复制 IP: ' + lastStatus.lanIps[0]));
+  }
+}
+function copyToken() {
+  if (lastStatus && lastStatus.token) {
+    navigator.clipboard.writeText(lastStatus.token).then(() => toast('已复制 Token'));
+  }
+}
+
+refreshStatus();
+setInterval(refreshStatus, 2500);
+</script>
+</body>
+</html>

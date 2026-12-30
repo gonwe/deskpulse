@@ -1,0 +1,14 @@
+[Unit]
+Description=DeskPulse Android Telemetry Dashboard & Virtual Audio Daemon
+PartOf=graphical-session.target
+After=graphical-session.target pipewire.service
+
+[Service]
+ExecStart=%h/.local/bin/deskpulse serve
+Restart=on-failure
+RestartSec=4
+KillMode=process
+TimeoutStopSec=10
+
+[Install]
+WantedBy=graphical-session.target

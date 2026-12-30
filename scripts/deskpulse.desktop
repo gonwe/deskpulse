@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DeskPulse
+GenericName=Android Desktop Telemetry & Audio Panel
+Comment=Open DeskPulse settings and status panel (starts background service if needed)
+Exec=%h/.local/bin/deskpulse settings
+Icon=phone
+Terminal=false
+StartupNotify=false
+Categories=Utility;System;Monitor;
+Keywords=DeskPulse;Android;ADB;Dashboard;仪表盘;手机副屏;

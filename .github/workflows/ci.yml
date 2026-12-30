@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  daemon:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: daemon/go.mod
+      - name: Test & Build Go daemon
+        working-directory: daemon
+        run: |
+          go test -v ./...
+          GOOS=linux GOARCH=amd64 go build -o ../dist/deskpulse-linux-amd64 ./cmd/deskpulse
+          GOOS=linux GOARCH=arm64 go build -o ../dist/deskpulse-linux-arm64 ./cmd/deskpulse
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deskpulse-daemon
+          path: dist/deskpulse-linux-*
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Build Debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deskpulse-android-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+
+  plasmoid:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate & Package KDE Plasma 6 Plasmoid
+        run: |
+          python3 -m json.tool kde-plasmoid/metadata.json > /dev/null
+          mkdir -p dist
+          (cd kde-plasmoid && zip -r ../dist/deskpulse.plasmoid .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deskpulse-kde-plasmoid
+          path: dist/deskpulse.plasmoid
