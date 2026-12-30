@@ -14,22 +14,27 @@ import (
 
 	"github.com/gonwe/deskpulse/daemon/internal/adb"
 	"github.com/gonwe/deskpulse/daemon/internal/audio"
+	"github.com/gonwe/deskpulse/daemon/internal/camera"
 	"github.com/gonwe/deskpulse/daemon/internal/config"
+	"github.com/gonwe/deskpulse/daemon/internal/control"
 	"github.com/gonwe/deskpulse/daemon/internal/metrics"
 )
 
 type ClientState struct {
-	Connected bool      `json:"connected"`
-	Route     string    `json:"route"`
-	RemoteIP  string    `json:"remote_ip"`
-	Battery   int       `json:"battery"`
-	Light     int       `json:"light"`
-	Font      int       `json:"font"`
-	Skin      int       `json:"skin"`
-	Page      int       `json:"page"`
-	Mic       bool      `json:"mic"`
-	Speaker   bool      `json:"speaker"`
-	LastSeen  time.Time `json:"last_seen"`
+	Connected  bool      `json:"connected"`
+	Route      string    `json:"route"`
+	RemoteIP   string    `json:"remote_ip"`
+	Battery    int       `json:"battery"`
+	Light      int       `json:"light"`
+	Font       int       `json:"font"`
+	Skin       int       `json:"skin"`
+	Page       int       `json:"page"`
+	Mic        bool      `json:"mic"`
+	Speaker    bool      `json:"speaker"`
+	CamActive  bool      `json:"cam_active"`
+	CamFacing  string    `json:"cam_facing"`
+	CamFPS     int       `json:"cam_fps"`
+	LastSeen   time.Time `json:"last_seen"`
 }
 
 type Frame struct {
@@ -38,25 +43,31 @@ type Frame struct {
 	System  metrics.SystemSnapshot   `json:"sys"`
 	Weather *metrics.WeatherSnapshot `json:"wx,omitempty"`
 	Quota   metrics.QuotaSnapshot    `json:"quota"`
+	Media   control.MediaState       `json:"media"`
+	Camera  camera.Status            `json:"cam"`
 	Rotate  config.AutoRotateConfig  `json:"rotate"`
+	Macros  []string                 `json:"macros,omitempty"`
 	Cmd     *RemoteCmd               `json:"cmd,omitempty"`
 }
 
 type RemoteCmd struct {
-	Light *int `json:"light,omitempty"`
-	Font  *int `json:"font,omitempty"`
-	Skin  *int `json:"skin,omitempty"`
-	Page  *int `json:"page,omitempty"`
+	Light     *int    `json:"light,omitempty"`
+	Font      *int    `json:"font,omitempty"`
+	Skin      *int    `json:"skin,omitempty"`
+	Page      *int    `json:"page,omitempty"`
+	CamToggle *bool   `json:"cam_on,omitempty"`
+	CamFacing *string `json:"cam_facing,omitempty"`
 }
 
 type PhoneReport struct {
-	Battery *int  `json:"bat"`
-	Light   *int  `json:"light"`
-	Font    *int  `json:"font"`
-	Skin    *int  `json:"skin"`
-	Page    *int  `json:"page"`
-	Mic     *bool `json:"mic"`
-	Speaker *bool `json:"speaker"`
+	Battery *int   `json:"bat"`
+	Light   *int   `json:"light"`
+	Font    *int   `json:"font"`
+	Skin    *int   `json:"skin"`
+	Page    *int   `json:"page"`
+	Mic     *bool  `json:"mic"`
+	Speaker *bool  `json:"speaker"`
+	Action  string `json:"action"`
 }
 
 type StreamServer struct {
@@ -65,17 +76,21 @@ type StreamServer struct {
 	wx      *metrics.WeatherCollector
 	quota   *metrics.QuotaCollector
 	audio   *audio.Bridge
+	cam     *camera.Bridge
+	desktop *control.Desktop
 	adbMgr  *adb.Manager
 
-	mu           sync.RWMutex
-	listener     net.Listener
-	statusConns  map[net.Conn]struct{}
-	clientState  ClientState
-	pendingLight *int
-	pendingFont  *int
-	pendingSkin  *int
-	pendingPage  *int
-	lastFrame    *Frame
+	mu               sync.RWMutex
+	listener         net.Listener
+	statusConns      map[net.Conn]struct{}
+	clientState      ClientState
+	pendingLight     *int
+	pendingFont      *int
+	pendingSkin      *int
+	pendingPage      *int
+	pendingCamOn     *bool
+	pendingCamFacing *string
+	lastFrame        *Frame
 }
 
 func NewStreamServer(
@@ -84,6 +99,8 @@ func NewStreamServer(
 	wx *metrics.WeatherCollector,
 	quota *metrics.QuotaCollector,
 	audioBridge *audio.Bridge,
+	camBridge *camera.Bridge,
+	desktop *control.Desktop,
 	adbMgr *adb.Manager,
 ) *StreamServer {
 	return &StreamServer{
@@ -92,9 +109,11 @@ func NewStreamServer(
 		wx:          wx,
 		quota:       quota,
 		audio:       audioBridge,
+		cam:         camBridge,
+		desktop:     desktop,
 		adbMgr:      adbMgr,
 		statusConns: make(map[net.Conn]struct{}),
-		clientState: ClientState{Battery: -1, Light: 1},
+		clientState: ClientState{Battery: -1, Light: 1, CamFacing: "front"},
 	}
 }
 
@@ -179,7 +198,7 @@ func (s *StreamServer) SetSkin(mode int) {
 }
 
 func (s *StreamServer) SetPage(page int) {
-	if page < 0 || page > 1 {
+	if page < 0 || page > 2 {
 		return
 	}
 	s.mu.Lock()
@@ -189,6 +208,44 @@ func (s *StreamServer) SetPage(page int) {
 	s.mu.Unlock()
 }
 
+func (s *StreamServer) SetCamera(on *bool, facing *string) {
+	s.mu.Lock()
+	if on != nil {
+		v := *on
+		s.pendingCamOn = &v
+	}
+	if facing != nil && (*facing == "front" || *facing == "back") {
+		v := *facing
+		s.pendingCamFacing = &v
+	}
+	s.mu.Unlock()
+}
+
+func (s *StreamServer) ApplyPreset(name string) bool {
+	var skin, font, light int
+	switch name {
+	case "minimal":
+		skin, font, light = 0, 0, 1
+	case "industrial":
+		skin, font, light = 1, 2, 0
+	case "eva":
+		skin, font, light = 2, 1, 0
+	case "matrix":
+		skin, font, light = 3, 2, 0
+	default:
+		return false
+	}
+	s.mu.Lock()
+	s.pendingSkin = &skin
+	s.pendingFont = &font
+	s.pendingLight = &light
+	s.clientState.Skin = skin
+	s.clientState.Font = font
+	s.clientState.Light = light
+	s.mu.Unlock()
+	return true
+}
+
 func (s *StreamServer) ClientState() ClientState {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -196,6 +253,10 @@ func (s *StreamServer) ClientState() ClientState {
 	st.Connected = len(s.statusConns) > 0
 	st.Mic = s.audio.MicActive()
 	st.Speaker = s.audio.SpeakerActive()
+	camSt := s.cam.Status()
+	st.CamActive = camSt.Active
+	st.CamFacing = camSt.Facing
+	st.CamFPS = camSt.FPS
 	return st
 }
 
@@ -238,6 +299,14 @@ func (s *StreamServer) handleConn(ctx context.Context, conn net.Conn) {
 	case "mic", "speaker":
 		if err := s.audio.Serve(ctx, conn, kind); err != nil {
 			log.Printf("audio (%s): closed (%v)", kind, err)
+		}
+	case "camera", "cam_front", "cam_back":
+		facing := "front"
+		if kind == "cam_back" || (len(parts) >= 3 && parts[2] == "back") {
+			facing = "back"
+		}
+		if err := s.cam.Serve(ctx, conn, facing, cfg.CameraDevice); err != nil {
+			log.Printf("camera (%s): closed (%v)", facing, err)
 		}
 	default:
 		_, _ = conn.Write([]byte{'-'})
@@ -301,6 +370,9 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 				}
 				s.clientState.LastSeen = time.Now()
 				s.mu.Unlock()
+				if rep.Action != "" && s.desktop != nil {
+					go s.desktop.Execute(rep.Action)
+				}
 			}
 		}
 	}()
@@ -321,7 +393,7 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 		s.mu.Lock()
 		s.clientState.Route = route
 		s.clientState.LastSeen = time.Now()
-		if s.pendingLight != nil || s.pendingFont != nil || s.pendingSkin != nil || s.pendingPage != nil {
+		if s.pendingLight != nil || s.pendingFont != nil || s.pendingSkin != nil || s.pendingPage != nil || s.pendingCamOn != nil || s.pendingCamFacing != nil {
 			cmd = &RemoteCmd{}
 			if s.pendingLight != nil {
 				v := *s.pendingLight
@@ -343,8 +415,27 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 				cmd.Page = &v
 				s.pendingPage = nil
 			}
+			if s.pendingCamOn != nil {
+				v := *s.pendingCamOn
+				cmd.CamToggle = &v
+				s.pendingCamOn = nil
+			}
+			if s.pendingCamFacing != nil {
+				v := *s.pendingCamFacing
+				cmd.CamFacing = &v
+				s.pendingCamFacing = nil
+			}
 		}
 		s.mu.Unlock()
+
+		var macroLabels []string
+		for _, m := range cfg.Macros {
+			macroLabels = append(macroLabels, m.Label)
+		}
+		var mediaSt control.MediaState
+		if s.desktop != nil {
+			mediaSt = s.desktop.State()
+		}
 
 		frame := Frame{
 			Version: 2,
@@ -352,7 +443,10 @@ func (s *StreamServer) serveStatus(ctx context.Context, conn net.Conn, reader *b
 			System:  s.sys.Sample(cfg.HostLabel, cfg.NetInterface),
 			Weather: s.wx.Get(),
 			Quota:   s.quota.Get(),
+			Media:   mediaSt,
+			Camera:  s.cam.Status(),
 			Rotate:  cfg.AutoRotate,
+			Macros:  macroLabels,
 			Cmd:     cmd,
 		}
 

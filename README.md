@@ -22,9 +22,14 @@
 - **多皮肤、多字体与双页定时轮播**：
   - **4 套面板皮肤**：「极简 / 工控 HMI（工程网格+45°切角）/ EVA NERV（蜂窝背景+警戒斜纹）/ 矩阵终端（CRT 扫描线+终端角标）」。
   - **3 套完整中英字体**：「默认 / EVA（Anton + Eva-Ming-SC Heavy）/ 工控（Chakra Petch + Share Tech Mono + 站酷庆科黄油体）」，全部采用 SIL OFL 开源协议。
-  - **双页滑动 + 防烧屏定时轮播**：支持左右滑动切换第 1 页（概览）与第 2 页（深度监控），默认每隔 30 分钟自动展示第 2 页 60 秒后返回（可在设置页/CLI 自由调整），并内置 5 分钟 OLED 微位移防烧屏。
-- **双向 PipeWire 虚拟音频**：
-  - 手机底部一键开关 `麦克风 IN`（`DeskPulse_Phone_Mic`）与 `扬声器 OUT`（`DeskPulse_Phone_Speaker`）。
+  - **三页流畅滑动 + 迷你桌面中控（Stream Deck）**：
+  - **第 1 页（总览）**：大时钟与农历、矢量天气与空气质量、存储占用、可选 AI 额度、Top 9 CPU 进程、CPU/GPU 活跃核数与波形告警。
+  - **第 2 页（深度监控）**：CPU 逐核负载柱图、Top 8 内存进程、GPU 频率/显存/风扇与 6 路温度传感器、磁盘 I/O、内存与 Swap、网络累计流量与 TCP 连接数。
+  - **第 3 页（桌面中控）**：原生 D-Bus MPRIS 媒体控制（切歌/暂停）、主音量调节、手机虚拟摄像头控制、截屏/静音/息屏/锁屏及自定义宏按钮。
+  - 支持 `180ms` 滑动过渡动画、定时自动轮播（默认 30 分钟展示第 2 页 60 秒后返回）、分时段自动夜间模式与 OLED 微位移防烧屏。
+- **全套外设复用（麦克风 + 扬声器 + 虚拟摄像头）**：
+  - PipeWire 虚拟麦克风（`DeskPulse_Phone_Mic`）与虚拟扬声器（`DeskPulse_Phone_Speaker`）。
+  - **手机虚拟摄像头**：720P MJPEG 实时推流（支持前/后置镜头切换），自带 `http://127.0.0.1:15955/api/cam.mjpg` 预览流；运行 `./scripts/setup-vcam.sh` 加载 `v4l2loopback` 后自动对接 `/dev/videoX`，Chrome / OBS / 微信 / Zoom 直接当电脑摄像头使用。
 - **KDE Plasma 6 面板插件**：
   - 面板栏实时显示手机连接方式（USB / LAN）、电量及音频状态
   - 弹窗一键唤醒手机仪表盘、切换连接模式（自动 / 仅 USB / 仅无线 / 停用）、远程切换手机显示主题（标准 / 护眼 / 夜间）、一键复制局域网 IP 与 Token，并内置城市天气与模块开关设置页。
@@ -67,7 +72,9 @@ deskpulse mode auto            # 切换模式: auto | usb | wifi | off
 deskpulse light 1              # 远程切换显示模式: 0=标准, 1=护眼, 2=夜间
 deskpulse font 1               # 远程切换字体风格: 0=默认, 1=EVA, 2=工控
 deskpulse skin 1               # 远程切换面板皮肤: 0=极简, 1=工控, 2=EVA, 3=矩阵
-deskpulse page 1               # 远程切页: 0=第1页概览, 1=第2页深度监控
+deskpulse preset industrial    # 一键应用风格预设: minimal | industrial | eva | matrix
+deskpulse page 2               # 远程切页: 0=总览, 1=深度监控, 2=桌面中控
+deskpulse camera front         # 远程控制手机摄像头: on | off | front | back
 deskpulse rotate 30 60         # 设置每 30 分钟切第2页停留 60 秒（rotate off 关闭）
 deskpulse city 成都            # 搜索城市并更新天气坐标
 deskpulse token rotate         # 轮换 32 位配对 Token

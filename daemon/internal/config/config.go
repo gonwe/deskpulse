@@ -37,19 +37,34 @@ type AutoRotateConfig struct {
 	StaySec     int  `json:"stay_sec"`     // seconds to stay on Page 2 before returning to Page 1 (default 60)
 }
 
+type NightScheduleConfig struct {
+	Enabled  bool   `json:"enabled"`
+	Start    string `json:"start"`     // "HH:MM", e.g. "22:00"
+	End      string `json:"end"`       // "HH:MM", e.g. "07:30"
+	DayLight int    `json:"day_light"` // 0=标准, 1=护眼
+}
+
+type MacroButton struct {
+	Label   string `json:"label"`
+	Command string `json:"command"`
+}
+
 type Config struct {
-	Mode         string           `json:"mode"`          // "auto", "usb", "wifi", "off"
-	DeviceSerial string           `json:"device_serial"` // empty = auto-detect first ADB device
-	StreamPort   int              `json:"stream_port"`   // TCP data/audio port (default 15954)
-	ControlPort  int              `json:"control_port"`  // Local HTTP API port for CLI/Plasmoid (default 15955)
-	AllowLAN     bool             `json:"allow_lan"`     // Bind stream port on 0.0.0.0 for direct Wi-Fi
-	Token        string           `json:"token"`         // Shared 32-hex auth token
-	HostLabel    string           `json:"host_label"`    // Optional display label (empty = hostname)
-	NetInterface string           `json:"net_interface"` // Empty = auto-detect active non-loopback NIC
-	PingHost     string           `json:"ping_host"`     // Empty = disable ping (default "223.5.5.5")
-	Weather      WeatherConfig    `json:"weather"`
-	Quota        QuotaConfig      `json:"quota"`
-	AutoRotate   AutoRotateConfig `json:"auto_rotate"`
+	Mode          string              `json:"mode"`           // "auto", "usb", "wifi", "off"
+	DeviceSerial  string              `json:"device_serial"`  // empty = auto-detect first ADB device
+	StreamPort    int                 `json:"stream_port"`    // TCP data/audio/camera port (default 15954)
+	ControlPort   int                 `json:"control_port"`   // Local HTTP API port for CLI/Plasmoid (default 15955)
+	AllowLAN      bool                `json:"allow_lan"`      // Bind stream port on 0.0.0.0 for direct Wi-Fi
+	Token         string              `json:"token"`          // Shared 32-hex auth token
+	HostLabel     string              `json:"host_label"`     // Optional display label (empty = hostname)
+	NetInterface  string              `json:"net_interface"`  // Empty = auto-detect active non-loopback NIC
+	PingHost      string              `json:"ping_host"`      // Empty = disable ping (default "223.5.5.5")
+	CameraDevice  string              `json:"camera_device"`  // Optional /dev/videoX override for v4l2loopback
+	Weather       WeatherConfig       `json:"weather"`
+	Quota         QuotaConfig         `json:"quota"`
+	AutoRotate    AutoRotateConfig    `json:"auto_rotate"`
+	NightSchedule NightScheduleConfig `json:"night_schedule"`
+	Macros        []MacroButton       `json:"macros,omitempty"`
 }
 
 type Store struct {
@@ -119,6 +134,12 @@ func Default() Config {
 			IntervalMin: 30,
 			StaySec:     60,
 		},
+		NightSchedule: NightScheduleConfig{
+			Enabled:  false,
+			Start:    "22:00",
+			End:      "07:30",
+			DayLight: 1,
+		},
 	}
 }
 
@@ -145,6 +166,15 @@ func (c *Config) normalize() {
 	}
 	if c.AutoRotate.StaySec < 5 {
 		c.AutoRotate.StaySec = 60
+	}
+	if c.NightSchedule.Start == "" {
+		c.NightSchedule.Start = "22:00"
+	}
+	if c.NightSchedule.End == "" {
+		c.NightSchedule.End = "07:30"
+	}
+	if c.NightSchedule.DayLight < 0 || c.NightSchedule.DayLight > 1 {
+		c.NightSchedule.DayLight = 1
 	}
 }
 

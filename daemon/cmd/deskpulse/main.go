@@ -19,7 +19,9 @@ import (
 
 	"github.com/gonwe/deskpulse/daemon/internal/adb"
 	"github.com/gonwe/deskpulse/daemon/internal/audio"
+	"github.com/gonwe/deskpulse/daemon/internal/camera"
 	"github.com/gonwe/deskpulse/daemon/internal/config"
+	"github.com/gonwe/deskpulse/daemon/internal/control"
 	"github.com/gonwe/deskpulse/daemon/internal/metrics"
 	"github.com/gonwe/deskpulse/daemon/internal/server"
 	"github.com/gonwe/deskpulse/daemon/internal/tray"
@@ -53,6 +55,10 @@ func main() {
 		runSkin(os.Args[2:])
 	case "page":
 		runPage(os.Args[2:])
+	case "preset":
+		runPreset(os.Args[2:])
+	case "camera", "cam":
+		runCamera(os.Args[2:])
 	case "rotate":
 		runRotate(os.Args[2:])
 	case "token":
@@ -86,7 +92,9 @@ Usage:
   deskpulse light <0|1|2>                      Switch display mode (0=标准, 1=护眼, 2=夜间)
   deskpulse font <0|1|2>                       Switch font style (0=默认, 1=EVA, 2=工控)
   deskpulse skin <0|1|2|3>                     Switch panel skin (0=极简, 1=工控, 2=EVA, 3=矩阵)
-  deskpulse page <0|1>                         Switch phone dashboard page (0=概览, 1=深度监控)
+  deskpulse page <0|1|2>                       Switch phone page (0=概览, 1=深度监控, 2=桌面中控)
+  deskpulse preset <minimal|industrial|eva|matrix>  Apply one-click skin+font+theme preset
+  deskpulse camera <on|off|front|back>         Control phone camera stream / virtual webcam
   deskpulse rotate <off | min sec>             Configure auto page rotation (e.g. rotate 30 60)
   deskpulse token [show|rotate]                Show or rotate pairing token
   deskpulse city <name>                        Search city and update weather coordinates
@@ -119,16 +127,23 @@ func runServe(args []string) {
 	quotaCol.Start(ctx, func() config.QuotaConfig { return store.Get().Quota })
 
 	audioBridge := audio.NewBridge()
+	camBridge := camera.NewBridge()
+	desktop := control.NewDesktop(store)
+	desktop.Start(ctx)
+
 	adbMgr := adb.NewManager(store)
-	streamSrv := server.NewStreamServer(store, sysCol, wxCol, quotaCol, audioBridge, adbMgr)
+	streamSrv := server.NewStreamServer(store, sysCol, wxCol, quotaCol, audioBridge, camBridge, desktop, adbMgr)
 	if err := streamSrv.Start(ctx); err != nil {
 		log.Fatalf("start stream server: %v", err)
 	}
 
-	ctrlSrv := server.NewControlServer(store, streamSrv, adbMgr, sysCol, wxCol, quotaCol, stop)
+	ctrlSrv := server.NewControlServer(store, streamSrv, adbMgr, sysCol, wxCol, quotaCol, camBridge, desktop, stop)
 	if err := ctrlSrv.Start(ctx); err != nil {
 		log.Fatalf("start control API: %v", err)
 	}
+
+	// Scheduled automatic night mode checker (runs every 30s)
+	go runNightScheduler(ctx, store, streamSrv)
 
 	adbMgr.Start(ctx)
 
@@ -380,12 +395,12 @@ func runSkin(args []string) {
 
 func runPage(args []string) {
 	if len(args) < 1 {
-		fmt.Fprintln(os.Stderr, "Usage: deskpulse page <0|1>")
+		fmt.Fprintln(os.Stderr, "Usage: deskpulse page <0|1|2>")
 		os.Exit(2)
 	}
 	v, err := strconv.Atoi(args[0])
-	if err != nil || v < 0 || v > 1 {
-		fmt.Fprintln(os.Stderr, "Page must be 0 or 1")
+	if err != nil || v < 0 || v > 2 {
+		fmt.Fprintln(os.Stderr, "Page must be 0, 1, or 2")
 		os.Exit(2)
 	}
 	if _, err := apiRequest(http.MethodPost, "/api/page", map[string]int{"page": v}); err != nil {
@@ -393,6 +408,104 @@ func runPage(args []string) {
 		os.Exit(1)
 	}
 	fmt.Printf("Page set to %d\n", v+1)
+}
+
+func runPreset(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "Usage: deskpulse preset <minimal|industrial|eva|matrix>")
+		os.Exit(2)
+	}
+	if _, err := apiRequest(http.MethodPost, "/api/preset", map[string]string{"preset": args[0]}); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Applied preset: %s\n", args[0])
+}
+
+func runCamera(args []string) {
+	if len(args) < 1 {
+		fmt.Fprintln(os.Stderr, "Usage: deskpulse camera <on|off|front|back>")
+		os.Exit(2)
+	}
+	payload := map[string]any{}
+	switch args[0] {
+	case "on":
+		payload["on"] = true
+	case "off":
+		payload["on"] = false
+	case "front", "back":
+		payload["facing"] = args[0]
+		payload["on"] = true
+	default:
+		fmt.Fprintln(os.Stderr, "Usage: deskpulse camera <on|off|front|back>")
+		os.Exit(2)
+	}
+	if _, err := apiRequest(http.MethodPost, "/api/camera", payload); err != nil {
+		fmt.Fprintf(os.Stderr, "Failed: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("Camera command sent: %s\n", args[0])
+}
+
+func runNightScheduler(ctx context.Context, store *config.Store, streamSrv *server.StreamServer) {
+	lastNight := -1
+	check := func() {
+		cfg := store.Get().NightSchedule
+		if !cfg.Enabled {
+			lastNight = -1
+			return
+		}
+		isNight := inTimeRange(time.Now(), cfg.Start, cfg.End)
+		val := 0
+		if isNight {
+			val = 1
+		}
+		if val == lastNight {
+			return
+		}
+		lastNight = val
+		if isNight {
+			streamSrv.SetLight(2)
+		} else {
+			streamSrv.SetLight(cfg.DayLight)
+		}
+	}
+	check()
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			check()
+		}
+	}
+}
+
+func inTimeRange(now time.Time, startStr, endStr string) bool {
+	parseHHMM := func(s string) (int, bool) {
+		hStr, mStr, ok := strings.Cut(strings.TrimSpace(s), ":")
+		if !ok {
+			return 0, false
+		}
+		h, err1 := strconv.Atoi(hStr)
+		m, err2 := strconv.Atoi(mStr)
+		if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+			return 0, false
+		}
+		return h*60 + m, true
+	}
+	s, ok1 := parseHHMM(startStr)
+	e, ok2 := parseHHMM(endStr)
+	if !ok1 || !ok2 {
+		return false
+	}
+	cur := now.Hour()*60 + now.Minute()
+	if s <= e {
+		return cur >= s && cur < e
+	}
+	return cur >= s || cur < e
 }
 
 func runRotate(args []string) {

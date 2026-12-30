@@ -193,10 +193,20 @@
       </div>
     </div>
     <div>
+      <label style="display:block;margin-bottom:5px">一键风格预设</label>
+      <div class="seg">
+        <button onclick="applyPreset('minimal')">经典极简</button>
+        <button onclick="applyPreset('industrial')">CNC 工控台</button>
+        <button onclick="applyPreset('eva')">NERV 终极版</button>
+        <button onclick="applyPreset('matrix')">赛博矩阵</button>
+      </div>
+    </div>
+    <div>
       <label style="display:block;margin-bottom:5px">当前页面</label>
       <div class="seg" id="pageSeg">
-        <button data-page="0" onclick="setPage(0)">第 1 页 · 概览</button>
+        <button data-page="0" onclick="setPage(0)">第 1 页 · 总览</button>
         <button data-page="1" onclick="setPage(1)">第 2 页 · 深度监控</button>
+        <button data-page="2" onclick="setPage(2)">第 3 页 · 桌面中控</button>
       </div>
     </div>
     <div class="stats">
@@ -205,6 +215,22 @@
       <div class="stat"><div class="k">内存</div><div class="v" id="sRam">—</div></div>
       <div class="stat"><div class="k">天气</div><div class="v" id="sWx">—</div></div>
     </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>手机虚拟摄像头</span>
+      <span id="camBadge" style="color:var(--muted);font-weight:500;text-transform:none">待机中</span>
+    </div>
+    <div class="row">
+      <button id="camToggleBtn" class="primary" style="flex:1" onclick="toggleCamera()">开启手机摄像头</button>
+      <button onclick="switchCameraFacing('front')">前置镜头</button>
+      <button onclick="switchCameraFacing('back')">后置主摄</button>
+    </div>
+    <div class="preview-frame" id="camBox" style="aspect-ratio:16/9;display:none">
+      <img id="camImg" class="ready" alt="Phone Camera Live Stream">
+    </div>
+    <div class="sub" id="camHint">开启后可直接在 http://127.0.0.1:15955/api/cam.mjpg 预览；运行 scripts/setup-vcam.sh 加载 v4l2loopback 后自动接入系统摄像头（Chrome / OBS / 微信可用）。</div>
   </div>
 
   <div class="card">
@@ -303,6 +329,18 @@
       </div>
 
       <div class="field full">
+        <label class="check"><input id="fNightEn" type="checkbox"> 启用定时自动夜间模式（按时间段自动降亮护眼）</label>
+      </div>
+      <div class="field">
+        <label>夜间开始时间 (HH:MM)</label>
+        <input id="fNightStart" type="text" placeholder="22:00">
+      </div>
+      <div class="field">
+        <label>夜间结束时间 (HH:MM)</label>
+        <input id="fNightEnd" type="text" placeholder="07:30">
+      </div>
+
+      <div class="field full">
         <label class="check"><input id="fLan" type="checkbox"> 允许局域网 Wi-Fi 直连（修改后需重启服务生效）</label>
       </div>
     </div>
@@ -384,6 +422,27 @@ async function refreshStatus() {
       b.classList.toggle('active', Number(b.dataset.page) === page);
     });
 
+    // Camera live state & preview box
+    const cam = d.camera || {};
+    const camOn = !!cam.active;
+    const camBtn = document.getElementById('camToggleBtn');
+    const camBox = document.getElementById('camBox');
+    const camImg = document.getElementById('camImg');
+    camBtn.textContent = camOn ? '关闭手机摄像头' : '开启手机摄像头';
+    camBtn.className = camOn ? 'danger' : 'primary';
+    document.getElementById('camBadge').textContent = camOn
+      ? ('推流中 · ' + (cam.facing === 'back' ? '后置' : '前置') + ' · ' + (cam.fps || 0) + ' FPS' + (cam.v4l2_active ? (' · ' + cam.v4l2_device) : ''))
+      : (cam.v4l2_device ? ('就绪 · ' + cam.v4l2_device) : '待机中');
+    if (camOn) {
+      if (camBox.style.display === 'none') {
+        camBox.style.display = 'flex';
+        camImg.src = '/api/cam.mjpg?t=' + Date.now();
+      }
+    } else if (camBox.style.display !== 'none') {
+      camBox.style.display = 'none';
+      camImg.removeAttribute('src');
+    }
+
     if (d.sys) {
       const ct = d.sys.cpu_temp != null ? (' ' + Math.round(d.sys.cpu_temp) + '°') : '';
       document.getElementById('sCpu').textContent = Math.round(d.sys.cpu || 0) + '%' + ct;
@@ -455,6 +514,11 @@ async function loadConfig() {
       document.getElementById('fRotInt').value = c.auto_rotate.interval_min || 30;
       document.getElementById('fRotStay').value = c.auto_rotate.stay_sec || 60;
     }
+    if (c.night_schedule) {
+      document.getElementById('fNightEn').checked = !!c.night_schedule.enabled;
+      document.getElementById('fNightStart').value = c.night_schedule.start || '22:00';
+      document.getElementById('fNightEnd').value = c.night_schedule.end || '07:30';
+    }
   } catch (e) {
     toast('读取配置失败: ' + e.message);
   }
@@ -485,6 +549,12 @@ async function saveConfig() {
         enabled: document.getElementById('fRotEn').checked,
         interval_min: Math.max(1, parseInt(document.getElementById('fRotInt').value, 10) || 30),
         stay_sec: Math.max(5, parseInt(document.getElementById('fRotStay').value, 10) || 60),
+      },
+      night_schedule: {
+        enabled: document.getElementById('fNightEn').checked,
+        start: document.getElementById('fNightStart').value.trim() || '22:00',
+        end: document.getElementById('fNightEnd').value.trim() || '07:30',
+        day_light: 1,
       }
     });
     toast('设置已保存并立即生效');
@@ -549,6 +619,19 @@ async function setSkin(v) {
 async function setPage(v) {
   try { await api('POST', '/api/page', { page: v }); toast('已切到第 ' + (v + 1) + ' 页'); refreshStatus(); setTimeout(() => refreshPreview(true), 600); }
   catch (e) { toast('切换失败: ' + e.message); }
+}
+async function applyPreset(name) {
+  try { await api('POST', '/api/preset', { preset: name }); toast('已应用预设: ' + name); refreshStatus(); setTimeout(() => refreshPreview(true), 600); }
+  catch (e) { toast('应用预设失败: ' + e.message); }
+}
+async function toggleCamera() {
+  const on = !(lastStatus && lastStatus.camera && lastStatus.camera.active);
+  try { await api('POST', '/api/camera', { on }); toast(on ? '正在开启手机摄像头...' : '已关闭手机摄像头'); setTimeout(refreshStatus, 800); }
+  catch (e) { toast('摄像头控制失败: ' + e.message); }
+}
+async function switchCameraFacing(facing) {
+  try { await api('POST', '/api/camera', { on: true, facing }); toast('切换至' + (facing === 'back' ? '后置主摄' : '前置镜头')); setTimeout(refreshStatus, 900); }
+  catch (e) { toast('切换镜头失败: ' + e.message); }
 }
 async function rotateToken() {
   if (!confirm('轮换 Token 后，通过局域网连接的手机需要重新填写新 Token，确定继续？')) return;

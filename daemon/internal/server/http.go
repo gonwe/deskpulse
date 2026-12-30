@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/gonwe/deskpulse/daemon/internal/adb"
+	"github.com/gonwe/deskpulse/daemon/internal/camera"
 	"github.com/gonwe/deskpulse/daemon/internal/config"
+	"github.com/gonwe/deskpulse/daemon/internal/control"
 	"github.com/gonwe/deskpulse/daemon/internal/metrics"
 )
 
@@ -20,13 +22,15 @@ import (
 var settingsPageHTML []byte
 
 type ControlServer struct {
-	store  *config.Store
-	stream *StreamServer
-	adbMgr *adb.Manager
-	sys    *metrics.SystemCollector
-	wx     *metrics.WeatherCollector
-	quota  *metrics.QuotaCollector
-	onQuit func()
+	store   *config.Store
+	stream  *StreamServer
+	adbMgr  *adb.Manager
+	sys     *metrics.SystemCollector
+	wx      *metrics.WeatherCollector
+	quota   *metrics.QuotaCollector
+	cam     *camera.Bridge
+	desktop *control.Desktop
+	onQuit  func()
 }
 
 func NewControlServer(
@@ -36,16 +40,20 @@ func NewControlServer(
 	sys *metrics.SystemCollector,
 	wx *metrics.WeatherCollector,
 	quota *metrics.QuotaCollector,
+	cam *camera.Bridge,
+	desktop *control.Desktop,
 	onQuit func(),
 ) *ControlServer {
 	return &ControlServer{
-		store:  store,
-		stream: stream,
-		adbMgr: adbMgr,
-		sys:    sys,
-		wx:     wx,
-		quota:  quota,
-		onQuit: onQuit,
+		store:   store,
+		stream:  stream,
+		adbMgr:  adbMgr,
+		sys:     sys,
+		wx:      wx,
+		quota:   quota,
+		cam:     cam,
+		desktop: desktop,
+		onQuit:  onQuit,
 	}
 }
 
@@ -80,6 +88,11 @@ func (c *ControlServer) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/font", c.handleFont)
 	mux.HandleFunc("/api/skin", c.handleSkin)
 	mux.HandleFunc("/api/page", c.handlePage)
+	mux.HandleFunc("/api/preset", c.handlePreset)
+	mux.HandleFunc("/api/camera", c.handleCamera)
+	mux.HandleFunc("/api/cam.mjpg", c.handleCamMJPEG)
+	mux.HandleFunc("/api/cam.jpg", c.handleCamJPEG)
+	mux.HandleFunc("/api/action", c.handleAction)
 	mux.HandleFunc("/api/preview.png", c.handlePreview)
 	mux.HandleFunc("/api/config", c.handleConfig)
 	mux.HandleFunc("/api/geocode", c.handleGeocode)
@@ -133,9 +146,12 @@ func (c *ControlServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"adb":        c.adbMgr.Status(),
 		"sys":        sysSnap,
 		"wx":         c.wx.Get(),
-		"quota":      c.quota.Get(),
-		"weatherCfg": cfg.Weather,
-		"autoRotate": cfg.AutoRotate,
+		"quota":         c.quota.Get(),
+		"media":         c.desktop.State(),
+		"camera":        c.cam.Status(),
+		"weatherCfg":    cfg.Weather,
+		"autoRotate":    cfg.AutoRotate,
+		"nightSchedule": cfg.NightSchedule,
 	})
 }
 
@@ -249,12 +265,80 @@ func (c *ControlServer) handlePage(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
 		return
 	}
-	if body.Page < 0 || body.Page > 1 {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "page must be 0 or 1"})
+	if body.Page < 0 || body.Page > 2 {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "page must be 0, 1, or 2"})
 		return
 	}
 	c.stream.SetPage(body.Page)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "page": body.Page})
+}
+
+func (c *ControlServer) handlePreset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "POST required"})
+		return
+	}
+	var body struct {
+		Preset string `json:"preset"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if !c.stream.ApplyPreset(body.Preset) {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "unknown preset"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "preset": body.Preset})
+}
+
+func (c *ControlServer) handleCamera(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "POST required"})
+		return
+	}
+	var body struct {
+		On     *bool   `json:"on"`
+		Facing *string `json:"facing"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	c.stream.SetCamera(body.On, body.Facing)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (c *ControlServer) handleCamMJPEG(w http.ResponseWriter, r *http.Request) {
+	c.cam.ServeHTTPMJPEG(w, r)
+}
+
+func (c *ControlServer) handleCamJPEG(w http.ResponseWriter, r *http.Request) {
+	jpg, ok := c.cam.LatestJPEG()
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "camera inactive"})
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(jpg)
+}
+
+func (c *ControlServer) handleAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "POST required"})
+		return
+	}
+	var body struct {
+		Action string `json:"action"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	c.desktop.Execute(body.Action)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func (c *ControlServer) handlePreview(w http.ResponseWriter, r *http.Request) {
@@ -288,9 +372,12 @@ func (c *ControlServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 		NetInterface *string               `json:"net_interface"`
 		PingHost     *string               `json:"ping_host"`
 		AllowLAN     *bool                 `json:"allow_lan"`
-		Weather      *config.WeatherConfig    `json:"weather"`
-		Quota        *config.QuotaConfig      `json:"quota"`
-		AutoRotate   *config.AutoRotateConfig `json:"auto_rotate"`
+		Weather       *config.WeatherConfig       `json:"weather"`
+		Quota         *config.QuotaConfig         `json:"quota"`
+		AutoRotate    *config.AutoRotateConfig    `json:"auto_rotate"`
+		NightSchedule *config.NightScheduleConfig `json:"night_schedule"`
+		CameraDevice  *string                     `json:"camera_device"`
+		Macros        *[]config.MacroButton       `json:"macros"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&patch); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
@@ -320,6 +407,15 @@ func (c *ControlServer) handleConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		if patch.AutoRotate != nil {
 			x.AutoRotate = *patch.AutoRotate
+		}
+		if patch.NightSchedule != nil {
+			x.NightSchedule = *patch.NightSchedule
+		}
+		if patch.CameraDevice != nil {
+			x.CameraDevice = *patch.CameraDevice
+		}
+		if patch.Macros != nil {
+			x.Macros = *patch.Macros
 		}
 	})
 	if err != nil {

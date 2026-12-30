@@ -23,6 +23,9 @@ public final class DashboardView extends View {
         void onCycleFont();
         void onCycleSkin();
         void onPageChanged(int page);
+        void onToggleCamera();
+        void onSwitchCameraFacing();
+        void onDesktopAction(String action);
         void onToggleMic();
         void onToggleSpeaker();
         void onOpenSettings();
@@ -32,18 +35,21 @@ public final class DashboardView extends View {
     private static final String[] LIGHT_NAMES = {"标准", "护眼", "夜间"};
     private static final String[] FONT_NAMES = {"默认", "EVA", "工控"};
     private static final String[] FONT_SHORT = {"默", "EVA", "工"};
+    private static final String[] SKIN_NAMES = {"极简", "工控 HMI", "EVA NERV", "矩阵终端"};
+    private static final String[] PAGE_NAMES = {"总览", "深度监控", "桌面中控"};
 
     // Compact bottom-bar icon pill geometry (right-aligned inside x=40..1150)
     private static final int BAR_Y = 499;
     private static final int BAR_H = 38;
-    private static final int BTN_PAGE_X = 676, BTN_PAGE_W = 54;
-    private static final int BTN_SKIN_X = 740, BTN_SKIN_W = 54;
-    private static final int BTN_CONN_X = 804, BTN_CONN_W = 52;
-    private static final int BTN_FONT_X = 866, BTN_FONT_W = 86;
-    private static final int BTN_LIGHT_X = 962, BTN_LIGHT_W = 56;
-    private static final int BTN_MIC_X = 1028, BTN_MIC_W = 56;
-    private static final int BTN_SPK_X = 1094, BTN_SPK_W = 56;
-    private static final int PAGE_COUNT = 2;
+    private static final int BTN_PAGE_X = 676, BTN_PAGE_W = 56;
+    private static final int BTN_SKIN_X = 740, BTN_SKIN_W = 46;
+    private static final int BTN_CONN_X = 794, BTN_CONN_W = 46;
+    private static final int BTN_FONT_X = 848, BTN_FONT_W = 78;
+    private static final int BTN_LIGHT_X = 934, BTN_LIGHT_W = 48;
+    private static final int BTN_CAM_X = 990, BTN_CAM_W = 48;
+    private static final int BTN_MIC_X = 1046, BTN_MIC_W = 48;
+    private static final int BTN_SPK_X = 1102, BTN_SPK_W = 48;
+    private static final int PAGE_COUNT = 3;
     private static final int[][] PALETTES = {
             // white, grey, line, orange, green, bg, face, red
             {0xfff4f3eb, 0xffa8b2b2, 0xff343b3d, 0xffff9a3c, 0xff62dfbf, 0xff101415, 0xff191f21, 0xffff694e},
@@ -71,8 +77,12 @@ public final class DashboardView extends View {
     private int fontMode = 0;
     private int skinMode = 0;
     private int currentPage = 0;
+    private int prevPage = 0;
+    private long slideStartMs = 0L;
+    private int slideDir = 1;
     private float touchDownX = 0f;
     private float touchDownY = 0f;
+    private int pressedBtn = -1;
 
     // Auto page rotation state
     private boolean rotateEnabled = true;
@@ -89,14 +99,21 @@ public final class DashboardView extends View {
     };
     private boolean micOn = false;
     private boolean speakerOn = false;
+    private boolean camOn = false;
+    private String camFacing = "front";
     private boolean connected = false;
     private String statusMessage = "正在连接电脑...";
+    private String toastText = "";
+    private long toastUntilMs = 0L;
 
     private JSONObject frame;
     private JSONObject sys;
     private JSONObject wx;
     private JSONObject quota;
+    private JSONObject media;
+    private JSONObject camStatus;
     private JSONArray top;
+    private JSONArray macros;
 
     public DashboardView(Context context, Actions actions) {
         super(context);
@@ -119,33 +136,57 @@ public final class DashboardView extends View {
 
     public void setFontMode(int index) {
         if (index < 0 || index >= FONT_NAMES.length) index = 0;
+        boolean changed = fontMode != index;
         fontMode = index;
+        if (changed && frame != null) showHint("字体 · " + FONT_NAMES[index]);
         invalidate();
     }
 
     public void setSkinMode(int index) {
         if (index < 0 || index > 3) index = 0;
+        boolean changed = skinMode != index;
         skinMode = index;
         applyPalette();
+        if (changed && frame != null) showHint("皮肤 · " + SKIN_NAMES[index]);
         invalidate();
     }
 
     public void setPage(int page, boolean notify) {
         int next = (page >= 0 && page < PAGE_COUNT) ? page : 0;
         if (next != currentPage) {
+            prevPage = currentPage;
+            slideDir = (next > currentPage || (currentPage == PAGE_COUNT - 1 && next == 0)) ? 1 : -1;
+            if (currentPage == 0 && next == PAGE_COUNT - 1) slideDir = -1;
+            slideStartMs = SystemClock.elapsedRealtime();
             currentPage = next;
             autoShowingPage2 = false;
             pageStateSinceMs = SystemClock.elapsedRealtime();
             if (notify) actions.onPageChanged(currentPage);
+            showHint("第 " + (currentPage + 1) + " 页 · " + PAGE_NAMES[currentPage]);
             invalidate();
         }
     }
 
     public void setLight(int index) {
         if (index < 0 || index >= PALETTES.length) index = 1;
+        boolean changed = light != index;
         light = index;
         applyPalette();
+        if (changed && frame != null) showHint("显示 · " + LIGHT_NAMES[index]);
         invalidate();
+    }
+
+    public void setCameraState(boolean active, String facing) {
+        this.camOn = active;
+        this.camFacing = "back".equals(facing) ? "back" : "front";
+        showHint(active ? ("摄像头 · " + ("back".equals(camFacing) ? "后置开启" : "前置开启")) : "摄像头 · 已关闭");
+        postInvalidate();
+    }
+
+    public void showHint(String msg) {
+        this.toastText = msg == null ? "" : msg;
+        this.toastUntilMs = SystemClock.elapsedRealtime() + 1400L;
+        postInvalidate();
     }
 
     private void applyPalette() {
@@ -204,7 +245,10 @@ public final class DashboardView extends View {
         this.sys = f.optJSONObject("sys");
         this.wx = f.optJSONObject("wx");
         this.quota = f.optJSONObject("quota");
+        this.media = f.optJSONObject("media");
+        this.camStatus = f.optJSONObject("cam");
         this.top = sys != null ? sys.optJSONArray("top") : null;
+        this.macros = f.optJSONArray("macros");
         this.connected = true;
 
         JSONObject rot = f.optJSONObject("rotate");
@@ -286,9 +330,9 @@ public final class DashboardView extends View {
                 p.setTextSize(size + 1.5f);
             } else {
                 p.setTypeface(indCjk);
-                p.setTextScaleX(0.96f);
-                p.setLetterSpacing(0.03f);
-                p.setTextSize(size + 2f);
+                p.setTextScaleX(0.97f);
+                p.setLetterSpacing(0.025f);
+                p.setTextSize(size <= 17 ? size + 2.8f : size + 2f);
             }
             return;
         }
@@ -365,6 +409,9 @@ public final class DashboardView extends View {
             autoShowingPage2 = false;
             autoRemainSec = 0;
             if (elapsed >= rotateIntervalMin * 60_000L) {
+                prevPage = 0;
+                slideDir = 1;
+                slideStartMs = now;
                 currentPage = 1;
                 autoShowingPage2 = true;
                 pageStateSinceMs = now;
@@ -374,6 +421,9 @@ public final class DashboardView extends View {
         } else if (autoShowingPage2) {
             long remainMs = rotateStaySec * 1000L - elapsed;
             if (remainMs <= 0) {
+                prevPage = 1;
+                slideDir = -1;
+                slideStartMs = now;
                 currentPage = 0;
                 autoShowingPage2 = false;
                 autoRemainSec = 0;
@@ -552,16 +602,81 @@ public final class DashboardView extends View {
             return;
         }
 
-        if (currentPage == 0) {
+        // Smooth 180ms cubic-out horizontal slide transition between pages
+        long animElapsed = SystemClock.elapsedRealtime() - slideStartMs;
+        boolean animating = slideStartMs > 0 && animElapsed < 180L;
+        if (animating) {
+            float t = animElapsed / 180f;
+            float ease = 1f - (1f - t) * (1f - t) * (1f - t);
+            float offsetOut = -slideDir * 1200f * ease;
+            float offsetIn = slideDir * 1200f * (1f - ease);
+
+            c.save();
+            c.clipRect(0, 0, 1200, 496);
+            c.save();
+            c.translate(offsetOut, 0);
+            drawPageContent(c, prevPage);
+            c.restore();
+            c.save();
+            c.translate(offsetIn, 0);
+            drawPageContent(c, currentPage);
+            c.restore();
+            c.restore();
+            postInvalidateOnAnimation();
+        } else {
+            drawPageContent(c, currentPage);
+        }
+
+        drawBottomBar(c);
+        drawFloatingToast(c);
+        c.restore();
+    }
+
+    private void drawPageContent(Canvas c, int page) {
+        if (page == 0) {
             drawClock(c);
             drawMiddle(c);
             drawProcesses(c);
             drawStats(c);
-        } else {
+        } else if (page == 1) {
             drawPage2(c);
+        } else {
+            drawPage3(c);
         }
-        drawBottomBar(c);
-        c.restore();
+    }
+
+    private int pulseAlertColor(int baseCol, boolean alert) {
+        if (!alert) return baseCol;
+        double wave = 0.55 + 0.45 * Math.sin(SystemClock.elapsedRealtime() / 280.0);
+        int alpha = Math.max(120, Math.min(255, (int) (255 * wave)));
+        return (baseCol & 0x00FFFFFF) | (alpha << 24);
+    }
+
+    private void drawFloatingToast(Canvas c) {
+        long now = SystemClock.elapsedRealtime();
+        if (toastText.isEmpty() || now >= toastUntilMs) return;
+        long remain = toastUntilMs - now;
+        int alpha = remain < 300 ? (int) (255 * remain / 300f) : 245;
+
+        applyFont(16, toastText);
+        float tw = p.measureText(toastText);
+        float bw = tw + 36f;
+        float bx = (1200f - bw) / 2f;
+        float by = 452f;
+        tmpRect.set(bx, by, bx + bw, by + 34f);
+
+        iconPaint.setStyle(Paint.Style.FILL);
+        iconPaint.setColor((bg & 0x00FFFFFF) | (Math.min(230, alpha) << 24));
+        c.drawRoundRect(tmpRect, 17f, 17f, iconPaint);
+
+        iconPaint.setStyle(Paint.Style.STROKE);
+        iconPaint.setStrokeWidth(1.5f);
+        iconPaint.setColor((orange & 0x00FFFFFF) | (alpha << 24));
+        c.drawRoundRect(tmpRect, 17f, 17f, iconPaint);
+
+        p.setColor((white & 0x00FFFFFF) | (alpha << 24));
+        c.drawText(toastText, bx + 18f, by + 23f, p);
+        postInvalidateDelayed(35);
     }
 
     private void drawWaitingScreen(Canvas c) {
@@ -680,33 +795,30 @@ public final class DashboardView extends View {
             right(c, "↑" + wx.optInt("high") + "°  ↓" + wx.optInt("low") + "°", 577, 218, 19, grey, 148);
         }
 
-        // Horizontal divider above Air Quality strip
-        rect(c, 48, 244, 529, 1, line);
-
-        // Dedicated Air Quality strip (x=48..577, y=258..330)
+        // Dedicated Air Quality card (matches active skin styling cleanly!)
         int aqi = wx != null ? wx.optInt("aqi", -1) : -1;
         int aqiCol = aqi < 0 ? grey : aqi > 80 ? red : aqi > 40 ? orange : green;
         String aqiDesc = aqi < 0 ? "等待更新" : aqi <= 20 ? "优" : aqi <= 40 ? "良" : aqi <= 60 ? "中等" : aqi <= 80 ? "较差" : aqi <= 100 ? "很差" : "极差";
 
-        rect(c, 48, 264, 4, 56, aqiCol);
-        txt(c, "空气质量", 62, 284, 16, white, 86);
-        txt(c, "EU AQI", 62, 314, 14, grey, 86);
+        cardW(c, 40, 246, 537, 86, pulseAlertColor(aqiCol, aqi > 100));
+        txt(c, "空气质量", 56, 278, 16, white, 88);
+        txt(c, "EU AQI", 56, 309, 14, grey, 88);
 
-        txt(c, val(aqi, ""), 158, 314, 44, aqiCol, 68);
-        txt(c, aqiDesc, 228, 310, 20, aqiCol, 86);
+        txt(c, val(aqi, ""), 156, 311, 44, aqiCol, 70);
+        txt(c, aqiDesc, 228, 307, 20, aqiCol, 82);
 
         int pm25 = wx != null ? wx.optInt("pm25", -1) : -1;
         int pm10 = wx != null ? wx.optInt("pm10", -1) : -1;
         int o3 = wx != null ? wx.optInt("o3", -1) : -1;
 
-        right(c, "PM2.5", 398, 282, 14, grey, 72);
-        right(c, val(pm25, ""), 398, 314, 22, white, 72);
+        right(c, "PM2.5", 388, 278, 14, grey, 72);
+        right(c, val(pm25, ""), 388, 311, 22, white, 72);
 
-        right(c, "PM10", 490, 282, 14, grey, 72);
-        right(c, val(pm10, ""), 490, 314, 22, white, 72);
+        right(c, "PM10", 476, 278, 14, grey, 72);
+        right(c, val(pm10, ""), 476, 311, 22, white, 72);
 
-        right(c, "O₃", 577, 282, 14, grey, 72);
-        right(c, val(o3, ""), 577, 314, 22, white, 72);
+        right(c, "O₃", 560, 278, 14, grey, 72);
+        right(c, val(o3, ""), 560, 311, 22, white, 72);
     }
 
     private void drawCloudShape(Canvas c, float cx, float cy, float scale, int col) {
@@ -922,8 +1034,9 @@ public final class DashboardView extends View {
 
         for (int i = 0; i < 4; i++) {
             int x = 40 + i * 280;
-            int col = i < 2 ? orange : green;
-            card(c, x, 343, 151, col);
+            boolean hotAlert = (i == 0 && cpuTemp >= 90) || (i == 1 && gpuTemp >= 85);
+            int col = hotAlert ? red : (i < 2 ? orange : green);
+            card(c, x, 343, 151, pulseAlertColor(col, hotAlert));
             txt(c, titles[i], x + 15, 374, 18, col);
             if (!topRight[i].isEmpty()) {
                 right(c, topRight[i], x + 254, 375, i == 3 ? 14 : 15, grey, 165);
@@ -944,8 +1057,14 @@ public final class DashboardView extends View {
             int max = i == 3 ? 1024 : 100;
             for (int z : hist[i]) max = Math.max(max, z);
             for (int k = 0; k < 60; k++) {
-                float h = Math.max(1f, 41f * hist[i][k] / max);
-                rect(c, x + 15 + k * 4, 479 - h, 2.8f, h, col);
+                int v = hist[i][k];
+                float h = Math.max(1f, 41f * v / max);
+                int barCol = col;
+                if (i < 3) {
+                    if (v >= 90) barCol = red;
+                    else if (v >= 70) barCol = orange;
+                }
+                rect(c, x + 15 + k * 4, 479 - h, 2.8f, h, barCol);
             }
         }
     }
@@ -1353,33 +1472,167 @@ public final class DashboardView extends View {
         }
     }
 
-    private void drawPageIndicator(Canvas c, int x, int w) {
-        drawPillBg(c, x, w, line, 0);
-        float cy = BAR_Y + BAR_H / 2f;
-        float cx1 = x + w * 0.34f;
-        float cx2 = x + w * 0.66f;
+    private void drawDeckTile(Canvas c, int x, int y, int w, int h, String title, String sub, int accent, boolean active) {
+        tmpRect.set(x, y, x + w, y + h);
         iconPaint.setStyle(Paint.Style.FILL);
-        iconPaint.setColor(currentPage == 0 ? orange : grey);
-        c.drawCircle(cx1, cy, currentPage == 0 ? 5.2f : 3.5f, iconPaint);
-        iconPaint.setColor(currentPage == 1 ? orange : grey);
-        c.drawCircle(cx2, cy, currentPage == 1 ? 5.2f : 3.5f, iconPaint);
+        iconPaint.setColor(active ? accent : line);
+        c.drawRoundRect(tmpRect, 8f, 8f, iconPaint);
+        if (!active && accent != 0) {
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(1.5f);
+            iconPaint.setColor((accent & 0x00FFFFFF) | 0x88000000);
+            c.drawRoundRect(tmpRect, 8f, 8f, iconPaint);
+        }
+        int titleCol = active ? bg : white;
+        int subCol = active ? bg : grey;
+        p.setTextAlign(Paint.Align.CENTER);
+        txt(c, title, x + w / 2f, y + (sub.isEmpty() ? h * 0.58f : h * 0.48f), 20, titleCol, w - 20);
+        if (!sub.isEmpty()) {
+            txt(c, sub, x + w / 2f, y + h * 0.76f, 14, subCol, w - 20);
+        }
+        p.setTextAlign(Paint.Align.LEFT);
+    }
+
+    private void drawPage3(Canvas c) {
+        Date now = new Date();
+        int bat = batteryPercent();
+        for (int i = 0; i < 4; i++) rect(c, 48 + 7 * i, 25, 4, 18, orange);
+        String host = sys.optString("host", "DESKPULSE").toUpperCase(Locale.ROOT);
+        txt(c, host, 86, 41, 18, white, 175);
+        txt(c, "桌面中控", 270, 41, 17, green, 100);
+        String routeLabel = connected ? frame.optString("route", "USB") : "重连中";
+        txt(c, routeLabel + (bat >= 0 ? (" · " + bat + "%") : ""), 380, 41, 16, connected ? green : orange, 130);
+        right(c, "MPRIS · CAM · DECK   ·   " + fmt("%tH:%<tM:%<tS", now), 1150, 41, 16, grey, 420);
+
+        // --- Top-Left Card: Media Player & Master Volume (x=40, y=58, w=550, h=274) ---
+        cardW(c, 40, 58, 550, 274, green);
+        String player = media != null ? media.optString("player", "") : "";
+        String mStatus = media != null ? media.optString("status", "") : "";
+        String mTitle = media != null ? media.optString("title", "") : "";
+        String mArtist = media != null ? media.optString("artist", "") : "";
+        boolean playing = "Playing".equalsIgnoreCase(mStatus);
+
+        txt(c, "媒体与音量控制", 58, 89, 18, white, 220);
+        right(c, player.isEmpty() ? "未检测到播放器" : (player.toUpperCase(Locale.ROOT) + (playing ? " · 播放中" : " · 已暂停")),
+                572, 89, 15, playing ? green : grey, 250);
+
+        txt(c, mTitle.isEmpty() ? "当前无正在播放的媒体" : mTitle, 58, 126, 20, mTitle.isEmpty() ? grey : white, 514);
+        if (!mArtist.isEmpty()) {
+            txt(c, mArtist, 58, 152, 15, grey, 514);
+        }
+
+        // Media transport buttons: Prev / PlayPause / Next
+        drawDeckTile(c, 58, 168, 158, 54, "⏮ 上一曲", "", 0, false);
+        drawDeckTile(c, 230, 168, 170, 54, playing ? "⏸ 暂停" : "▶ 播放", "", green, playing);
+        drawDeckTile(c, 414, 168, 158, 54, "下一曲 ⏭", "", 0, false);
+
+        // Master Volume strip
+        int vol = media != null ? media.optInt("vol", -1) : -1;
+        boolean muted = media != null && media.optBoolean("muted", false);
+        rect(c, 58, 238, 514, 1, line);
+        txt(c, "主音量 " + (vol < 0 ? "—" : (muted ? "已静音" : (vol + "%"))), 58, 266, 16, muted ? red : white, 190);
+        rect(c, 58, 278, 220, 10, line);
+        if (vol > 0 && !muted) {
+            rect(c, 58, 278, Math.min(220f, 220f * vol / 100f), 10, green);
+        }
+        drawDeckTile(c, 300, 252, 82, 58, "－", "音量", 0, false);
+        drawDeckTile(c, 392, 252, 88, 58, muted ? "已静音" : "静音", "", muted ? red : orange, muted);
+        drawDeckTile(c, 490, 252, 82, 58, "＋", "音量", 0, false);
+
+        // --- Top-Right Card: Phone Camera / Virtual Webcam (x=604, y=58, w=546, h=274) ---
+        cardW(c, 604, 58, 546, 274, camOn ? green : orange);
+        int camFps = camStatus != null ? camStatus.optInt("fps", 0) : 0;
+        String vdev = camStatus != null ? camStatus.optString("v4l2_device", "") : "";
+        boolean v4l2On = camStatus != null && camStatus.optBoolean("v4l2_active", false);
+
+        txt(c, "手机虚拟摄像头", 622, 89, 18, white, 220);
+        right(c, camOn ? ("推流中 · " + camFps + " FPS") : "待机中", 1132, 89, 16, camOn ? green : grey, 180);
+
+        String lensText = "back".equals(camFacing) ? "后置主摄" : "前置镜头";
+        txt(c, "当前镜头：" + lensText + "  ·  720P MJPEG", 622, 126, 16, white, 500);
+        String sinkText = v4l2On
+                ? ("系统虚拟摄像头已激活：" + vdev)
+                : (!vdev.isEmpty() ? ("检测到虚拟设备 " + vdev + "（开启后自动接入）") : "HTTP 预览流：127.0.0.1:15955/api/cam.mjpg");
+        txt(c, sinkText, 622, 154, 14, v4l2On ? green : grey, 508);
+
+        drawDeckTile(c, 622, 178, 252, 74, camOn ? "关闭摄像头" : "开启摄像头",
+                camOn ? "点击停止推流" : "推流到电脑", green, camOn);
+        drawDeckTile(c, 886, 178, 246, 74, "切换镜头",
+                "当前：" + lensText, orange, false);
+
+        txt(c, "音频外设：麦克风 " + (micOn ? "开" : "关") + "  ·  扬声器 " + (speakerOn ? "开" : "关") + "（可在右下角一键开关）",
+                622, 296, 14, grey, 508);
+
+        // --- Bottom Row: 4 Desktop Quick Action Tiles (x=40..1150, y=343, h=151) ---
+        cardW(c, 40, 343, 1110, 151, orange);
+        txt(c, "桌面快捷控制", 58, 374, 17, white, 220);
+        right(c, "点击立即在电脑执行 · 支持在 config.json 自定义宏", 1132, 374, 14, grey, 420);
+
+        String[] defaultLabels = {"截屏复制", "切换静音", "关闭显示器", "锁定电脑"};
+        String[] defaultSubs = {"Spectacle / Grim", "Master Audio", "DPMS Off", "Lock Session"};
+        for (int i = 0; i < 4; i++) {
+            int tx = 58 + i * 272;
+            String lbl = (macros != null && i < macros.length() && !macros.optString(i).isEmpty())
+                    ? macros.optString(i) : defaultLabels[i];
+            String sub = (macros != null && i < macros.length() && !macros.optString(i).isEmpty())
+                    ? ("自定义宏 #" + (i + 1)) : defaultSubs[i];
+            drawDeckTile(c, tx, 392, 258, 86, lbl, sub, i == 3 ? red : orange, false);
+        }
+    }
+
+    private void drawCameraIconButton(Canvas c, int x, int w, boolean on) {
+        drawPillBg(c, x, w, on ? green : line, pressedBtn == BTN_CAM_X ? orange : 0);
+        float cx = x + w / 2f;
+        float cy = BAR_Y + BAR_H / 2f;
+        int col = on ? bg : grey;
+
+        iconPaint.setStyle(Paint.Style.FILL);
+        iconPaint.setColor(col);
+        tmpRect.set(cx - 10f, cy - 6.5f, cx + 4.5f, cy + 6.5f);
+        c.drawRoundRect(tmpRect, 2.5f, 2.5f, iconPaint);
+        tmpPath.reset();
+        tmpPath.moveTo(cx + 4.5f, cy - 2.5f);
+        tmpPath.lineTo(cx + 10.5f, cy - 6f);
+        tmpPath.lineTo(cx + 10.5f, cy + 6f);
+        tmpPath.lineTo(cx + 4.5f, cy + 2.5f);
+        tmpPath.close();
+        c.drawPath(tmpPath, iconPaint);
+
+        if (!on) {
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(2.1f);
+            iconPaint.setStrokeCap(Paint.Cap.ROUND);
+            iconPaint.setColor(red);
+            c.drawLine(cx - 9.5f, cy - 8.5f, cx + 9.5f, cy + 8.5f, iconPaint);
+        }
+    }
+
+    private void drawPageIndicator(Canvas c, int x, int w) {
+        drawPillBg(c, x, w, line, pressedBtn == BTN_PAGE_X ? orange : 0);
+        float cy = BAR_Y + BAR_H / 2f;
+        iconPaint.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < PAGE_COUNT; i++) {
+            float cx = x + w * (0.24f + i * 0.26f);
+            boolean active = (currentPage == i);
+            iconPaint.setColor(active ? orange : grey);
+            c.drawCircle(cx, cy, active ? 4.8f : 3.1f, iconPaint);
+        }
     }
 
     private void drawSkinIconButton(Canvas c, int x, int w) {
         boolean custom = skinMode != 0;
-        drawPillBg(c, x, w, line, custom ? orange : 0);
+        drawPillBg(c, x, w, line, (custom || pressedBtn == BTN_SKIN_X) ? orange : 0);
         float cx = x + w / 2f;
         float cy = BAR_Y + BAR_H / 2f;
         int col = custom ? orange : white;
         iconPaint.setStyle(Paint.Style.STROKE);
         iconPaint.setStrokeWidth(1.8f);
         iconPaint.setColor(col);
-        // 2x2 grid / panel skin icon
-        c.drawRect(cx - 8f, cy - 8f, cx - 1.5f, cy - 1.5f, iconPaint);
-        c.drawRect(cx + 1.5f, cy - 8f, cx + 8f, cy - 1.5f, iconPaint);
-        c.drawRect(cx - 8f, cy + 1.5f, cx - 1.5f, cy + 8f, iconPaint);
+        c.drawRect(cx - 7.5f, cy - 7.5f, cx - 1.5f, cy - 1.5f, iconPaint);
+        c.drawRect(cx + 1.5f, cy - 7.5f, cx + 7.5f, cy - 1.5f, iconPaint);
+        c.drawRect(cx - 7.5f, cy + 1.5f, cx - 1.5f, cy + 7.5f, iconPaint);
         iconPaint.setStyle(Paint.Style.FILL);
-        c.drawRect(cx + 1.5f, cy + 1.5f, cx + 8f, cy + 8f, iconPaint);
+        c.drawRect(cx + 1.5f, cy + 1.5f, cx + 7.5f, cy + 7.5f, iconPaint);
     }
 
     private void drawBottomBar(Canvas c) {
@@ -1401,22 +1654,34 @@ public final class DashboardView extends View {
         drawSettingsIconButton(c, BTN_CONN_X, BTN_CONN_W);
         drawFontIconButton(c, BTN_FONT_X, BTN_FONT_W);
         drawLightIconButton(c, BTN_LIGHT_X, BTN_LIGHT_W);
+        drawCameraIconButton(c, BTN_CAM_X, BTN_CAM_W, camOn);
         drawMicIconButton(c, BTN_MIC_X, BTN_MIC_W, micOn);
         drawSpeakerIconButton(c, BTN_SPK_X, BTN_SPK_W, speakerOn);
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        float vx = e.getX() * 1200f / Math.max(1, getWidth());
+        float vy = e.getY() * 540f / Math.max(1, getHeight());
+
         if (e.getAction() == MotionEvent.ACTION_DOWN) {
             touchDownX = e.getX();
             touchDownY = e.getY();
+            pressedBtn = (vy >= 492) ? hitBottomBtn(vx) : -1;
+            if (pressedBtn >= 0) invalidate();
+            return true;
+        }
+        if (e.getAction() == MotionEvent.ACTION_CANCEL) {
+            pressedBtn = -1;
+            invalidate();
             return true;
         }
         if (e.getAction() != MotionEvent.ACTION_UP) {
             return true;
         }
+        pressedBtn = -1;
 
-        // Horizontal swipe switches between Page 1 (Overview) and Page 2 (Deep Dive)
+        // Horizontal swipe switches between Page 1 / Page 2 / Page 3
         float dx = e.getX() - touchDownX;
         float dy = e.getY() - touchDownY;
         if (frame != null && sys != null
@@ -1427,38 +1692,81 @@ public final class DashboardView extends View {
             return true;
         }
 
-        float x = e.getX() * 1200f / Math.max(1, getWidth());
-        float y = e.getY() * 540f / Math.max(1, getHeight());
-
         if (frame == null || sys == null) {
-            if (y >= 270 && y <= 334) {
-                if (x >= 630 && x <= 855) {
-                    actions.onOpenSettings();
-                    return true;
-                }
-                if (x >= 872 && x <= 1100) {
-                    actions.onReconnectNow();
-                    return true;
-                }
+            if (vy >= 270 && vy <= 334) {
+                if (vx >= 630 && vx <= 855) { actions.onOpenSettings(); return true; }
+                if (vx >= 872 && vx <= 1100) { actions.onReconnectNow(); return true; }
             }
-            if (y >= 492) {
-                if (x >= BTN_SKIN_X && x <= BTN_SKIN_X + BTN_SKIN_W) actions.onCycleSkin();
-                else if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) actions.onOpenSettings();
-                else if (x >= BTN_FONT_X && x <= BTN_FONT_X + BTN_FONT_W) actions.onCycleFont();
-                else if (x >= BTN_LIGHT_X && x <= BTN_LIGHT_X + BTN_LIGHT_W) actions.onCycleLight();
+            if (vy >= 492) {
+                dispatchBottomTap(vx);
             }
             return true;
         }
 
-        if (y >= 492) {
-            if (x >= BTN_PAGE_X && x <= BTN_PAGE_X + BTN_PAGE_W) setPage((currentPage + 1) % PAGE_COUNT, true);
-            else if (x >= BTN_SKIN_X && x <= BTN_SKIN_X + BTN_SKIN_W) actions.onCycleSkin();
-            else if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) actions.onOpenSettings();
-            else if (x >= BTN_FONT_X && x <= BTN_FONT_X + BTN_FONT_W) actions.onCycleFont();
-            else if (x >= BTN_LIGHT_X && x <= BTN_LIGHT_X + BTN_LIGHT_W) actions.onCycleLight();
-            else if (x >= BTN_MIC_X && x <= BTN_MIC_X + BTN_MIC_W) actions.onToggleMic();
-            else if (x >= BTN_SPK_X && x <= BTN_SPK_X + BTN_SPK_W) actions.onToggleSpeaker();
+        if (vy >= 492) {
+            dispatchBottomTap(vx);
+            return true;
         }
+
+        // Page 3 interactive Desktop Deck & Camera buttons
+        if (currentPage == 2) {
+            if (vy >= 168 && vy <= 222) {
+                if (vx >= 58 && vx <= 216) { actions.onDesktopAction("media_prev"); showHint("⏮ 上一曲"); return true; }
+                if (vx >= 230 && vx <= 400) { actions.onDesktopAction("media_play_pause"); showHint("⏯ 播放 / 暂停"); return true; }
+                if (vx >= 414 && vx <= 572) { actions.onDesktopAction("media_next"); showHint("⏭ 下一曲"); return true; }
+            }
+            if (vy >= 252 && vy <= 310) {
+                if (vx >= 300 && vx <= 382) { actions.onDesktopAction("vol_down"); showHint("🔉 音量 -5%"); return true; }
+                if (vx >= 392 && vx <= 480) { actions.onDesktopAction("vol_mute"); showHint("🔇 切换静音"); return true; }
+                if (vx >= 490 && vx <= 572) { actions.onDesktopAction("vol_up"); showHint("🔊 音量 +5%"); return true; }
+            }
+            if (vy >= 178 && vy <= 252) {
+                if (vx >= 622 && vx <= 874) { actions.onToggleCamera(); return true; }
+                if (vx >= 886 && vx <= 1132) { actions.onSwitchCameraFacing(); return true; }
+            }
+            if (vy >= 392 && vy <= 478) {
+                String[] defaultActs = {"screenshot", "vol_mute", "screen_off", "lock_screen"};
+                String[] defaultHints = {"已触发截屏复制", "已切换静音", "已关闭显示器", "已锁定电脑"};
+                for (int i = 0; i < 4; i++) {
+                    int tx = 58 + i * 272;
+                    if (vx >= tx && vx <= tx + 258) {
+                        if (macros != null && i < macros.length() && !macros.optString(i).isEmpty()) {
+                            actions.onDesktopAction("macro:" + i);
+                            showHint("执行 · " + macros.optString(i));
+                        } else {
+                            actions.onDesktopAction(defaultActs[i]);
+                            showHint(defaultHints[i]);
+                        }
+                        return true;
+                    }
+                }
+            }
+        }
+        invalidate();
         return true;
+    }
+
+    private int hitBottomBtn(float x) {
+        if (x >= BTN_PAGE_X && x <= BTN_PAGE_X + BTN_PAGE_W) return BTN_PAGE_X;
+        if (x >= BTN_SKIN_X && x <= BTN_SKIN_X + BTN_SKIN_W) return BTN_SKIN_X;
+        if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) return BTN_CONN_X;
+        if (x >= BTN_FONT_X && x <= BTN_FONT_X + BTN_FONT_W) return BTN_FONT_X;
+        if (x >= BTN_LIGHT_X && x <= BTN_LIGHT_X + BTN_LIGHT_W) return BTN_LIGHT_X;
+        if (x >= BTN_CAM_X && x <= BTN_CAM_X + BTN_CAM_W) return BTN_CAM_X;
+        if (x >= BTN_MIC_X && x <= BTN_MIC_X + BTN_MIC_W) return BTN_MIC_X;
+        if (x >= BTN_SPK_X && x <= BTN_SPK_X + BTN_SPK_W) return BTN_SPK_X;
+        return -1;
+    }
+
+    private void dispatchBottomTap(float x) {
+        if (frame != null && x >= BTN_PAGE_X && x <= BTN_PAGE_X + BTN_PAGE_W) setPage((currentPage + 1) % PAGE_COUNT, true);
+        else if (x >= BTN_SKIN_X && x <= BTN_SKIN_X + BTN_SKIN_W) actions.onCycleSkin();
+        else if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) actions.onOpenSettings();
+        else if (x >= BTN_FONT_X && x <= BTN_FONT_X + BTN_FONT_W) actions.onCycleFont();
+        else if (x >= BTN_LIGHT_X && x <= BTN_LIGHT_X + BTN_LIGHT_W) actions.onCycleLight();
+        else if (frame != null && x >= BTN_CAM_X && x <= BTN_CAM_X + BTN_CAM_W) actions.onToggleCamera();
+        else if (frame != null && x >= BTN_MIC_X && x <= BTN_MIC_X + BTN_MIC_W) actions.onToggleMic();
+        else if (frame != null && x >= BTN_SPK_X && x <= BTN_SPK_X + BTN_SPK_W) actions.onToggleSpeaker();
+        invalidate();
     }
 }

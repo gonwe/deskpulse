@@ -31,6 +31,7 @@ PlasmoidItem {
     readonly property int currentSkin: (clientInfo.skin !== undefined && clientInfo.skin !== null) ? clientInfo.skin : 0
     readonly property bool micOn: Boolean(clientInfo.mic)
     readonly property bool speakerOn: Boolean(clientInfo.speaker)
+    readonly property bool camOn: Boolean(clientInfo.cam_active)
     readonly property var lanIps: statusData.lanIps || []
     readonly property string pairToken: statusData.token || ""
     readonly property int streamPort: statusData.streamPort || 15954
@@ -145,6 +146,18 @@ PlasmoidItem {
                 refreshStatus()
             } else {
                 showToast("切换皮肤失败")
+            }
+        })
+    }
+
+    function toggleCamera() {
+        const next = !root.camOn
+        request("POST", "/api/camera", { on: next }, function(ok) {
+            if (ok) {
+                showToast(next ? "正在开启手机摄像头" : "已关闭手机摄像头")
+                refreshStatus()
+            } else {
+                showToast("摄像头切换失败")
             }
         })
     }
@@ -522,14 +535,21 @@ PlasmoidItem {
                         Layout.fillWidth: true
                         spacing: Kirigami.Units.mediumSpacing
                         QQC2.Label {
-                            text: "麦克风：" + (root.micOn ? "已开启" : "关闭")
+                            text: "麦：" + (root.micOn ? "开" : "关")
                             color: root.micOn ? root.accentOk : Kirigami.Theme.disabledTextColor
                             font.pointSize: Kirigami.Theme.smallFont.pointSize
                         }
                         QQC2.Label {
-                            text: "扬声器：" + (root.speakerOn ? "已开启" : "关闭")
+                            text: "扬声器：" + (root.speakerOn ? "开" : "关")
                             color: root.speakerOn ? root.accentOk : Kirigami.Theme.disabledTextColor
                             font.pointSize: Kirigami.Theme.smallFont.pointSize
+                        }
+                        Item { Layout.fillWidth: true }
+                        QQC2.Button {
+                            enabled: root.daemonOnline && root.phoneConnected
+                            text: root.camOn ? "关摄像头" : "开摄像头"
+                            highlighted: root.camOn
+                            onClicked: root.toggleCamera()
                         }
                     }
                 }

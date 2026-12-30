@@ -27,10 +27,12 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity implements DashboardView.Actions {
     private static final int REQ_RECORD_AUDIO = 101;
+    private static final int REQ_CAMERA = 102;
 
     private ConnectionConfig config;
     private DashboardView view;
     private AudioBridge audio;
+    private CameraBridge camera;
 
     private volatile boolean active = false;
     private volatile Socket statusSocket;
@@ -41,6 +43,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
     private int currentFont = 0;
     private int currentSkin = 0;
     private int currentPage = 0;
+    private String cameraFacing = "front";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -68,6 +71,19 @@ public class MainActivity extends Activity implements DashboardView.Actions {
             @Override
             public void onError(String message) {
                 runOnUiThread(() -> Toast.makeText(MainActivity.this, message, Toast.LENGTH_SHORT).show());
+            }
+        });
+
+        camera = new CameraBridge(this, new CameraBridge.Listener() {
+            @Override
+            public void onCameraStateChanged(boolean camActive, String facing) {
+                cameraFacing = facing;
+                runOnUiThread(() -> view.setCameraState(camActive, facing));
+            }
+
+            @Override
+            public void onCameraError(String msg) {
+                runOnUiThread(() -> Toast.makeText(MainActivity.this, msg, Toast.LENGTH_SHORT).show());
             }
         });
     }
@@ -118,6 +134,7 @@ public class MainActivity extends Activity implements DashboardView.Actions {
         super.onStop();
         stopConnection();
         audio.stopAll();
+        camera.stop();
     }
 
     private synchronized void startConnection() {
@@ -210,6 +227,16 @@ public class MainActivity extends Activity implements DashboardView.Actions {
                                     currentPage = remotePage;
                                     view.setPage(remotePage, false);
                                 });
+                            }
+                            if (!cmd.isNull("cam_facing")) {
+                                String f = cmd.optString("cam_facing", cameraFacing);
+                                if ("front".equals(f) || "back".equals(f)) {
+                                    cameraFacing = f;
+                                }
+                            }
+                            if (!cmd.isNull("cam_on")) {
+                                boolean wantOn = cmd.optBoolean("cam_on", false);
+                                runOnUiThread(() -> setCameraRunning(wantOn));
                             }
                         }
                         runOnUiThread(() -> view.updateFrame(data));
@@ -329,6 +356,48 @@ public class MainActivity extends Activity implements DashboardView.Actions {
     }
 
     @Override
+    public void onDesktopAction(String action) {
+        Socket s = statusSocket;
+        if (s == null || action == null || action.isEmpty()) return;
+        new Thread(() -> {
+            try {
+                JSONObject obj = new JSONObject();
+                obj.put("action", action);
+                OutputStream out = s.getOutputStream();
+                out.write((obj.toString() + "\n").getBytes("UTF-8"));
+                out.flush();
+            } catch (Exception ignored) {
+            }
+        }).start();
+    }
+
+    private void setCameraRunning(boolean on) {
+        if (!on) {
+            camera.stop();
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+            return;
+        }
+        camera.start(activeHost, activePort, config.getToken(), cameraFacing);
+    }
+
+    @Override
+    public void onToggleCamera() {
+        setCameraRunning(!camera.isActive());
+    }
+
+    @Override
+    public void onSwitchCameraFacing() {
+        cameraFacing = "front".equals(cameraFacing) ? "back" : "front";
+        view.setCameraState(camera.isActive(), cameraFacing);
+        if (camera.isActive()) {
+            setCameraRunning(true);
+        }
+    }
+
+    @Override
     public void onToggleMic() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_RECORD_AUDIO);
@@ -347,6 +416,9 @@ public class MainActivity extends Activity implements DashboardView.Actions {
         if (requestCode == REQ_RECORD_AUDIO && grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED && !audio.isMicOn()) {
             audio.toggle(true, activeHost, activePort, config.getToken());
+        } else if (requestCode == REQ_CAMERA && grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED && !camera.isActive()) {
+            camera.start(activeHost, activePort, config.getToken(), cameraFacing);
         }
     }
 
