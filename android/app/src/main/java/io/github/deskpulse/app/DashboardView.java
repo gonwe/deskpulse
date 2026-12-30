@@ -3,6 +3,8 @@ package io.github.deskpulse.app;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.os.BatteryManager;
 import android.view.MotionEvent;
@@ -25,6 +27,16 @@ public final class DashboardView extends View {
 
     private static final String[] LIGHT_NAMES = {"标准", "护眼", "夜间"};
     private static final String[] FONT_NAMES = {"默认", "EVA", "工控"};
+    private static final String[] FONT_SHORT = {"默", "EVA", "工"};
+
+    // Compact bottom-bar icon pill geometry (right-aligned inside x=40..1150)
+    private static final int BAR_Y = 499;
+    private static final int BAR_H = 38;
+    private static final int BTN_CONN_X = 804, BTN_CONN_W = 52;
+    private static final int BTN_FONT_X = 866, BTN_FONT_W = 86;
+    private static final int BTN_LIGHT_X = 962, BTN_LIGHT_W = 56;
+    private static final int BTN_MIC_X = 1028, BTN_MIC_W = 56;
+    private static final int BTN_SPK_X = 1094, BTN_SPK_W = 56;
     private static final int[][] PALETTES = {
             // white, grey, line, orange, green, bg, face, red
             {0xfff4f3eb, 0xffa8b2b2, 0xff343b3d, 0xffff9a3c, 0xff62dfbf, 0xff101415, 0xff191f21, 0xffff694e},
@@ -34,6 +46,9 @@ public final class DashboardView extends View {
 
     private final Actions actions;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
+    private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF tmpRect = new RectF();
+    private final Path tmpPath = new Path();
     private final Typeface clearText = Typeface.create(Typeface.SANS_SERIF, 600, false);
     private final Typeface condensedBold = Typeface.create("sans-serif-condensed", Typeface.BOLD);
     private final Typeface evaDisplay;
@@ -296,14 +311,10 @@ public final class DashboardView extends View {
         rect(c, 876, 278, 220, 48, line);
         txt(c, "立即重连", 948, 309, 19, white);
 
-        // Bottom font & display buttons still work offline
-        rect(c, 486, 499, 138, 39, line);
-        txt(c, "字体", 497, 525, 16, grey);
-        right(c, FONT_NAMES[fontMode] + " ›", 615, 525, 16, fontMode == 0 ? white : orange, 72);
-
-        rect(c, 634, 499, 138, 39, line);
-        txt(c, "显示", 645, 525, 16, grey);
-        right(c, LIGHT_NAMES[light] + " ›", 763, 525, 16, light == 0 ? white : orange, 72);
+        // Bottom icon buttons still work offline
+        drawSettingsIconButton(c, BTN_CONN_X, BTN_CONN_W);
+        drawFontIconButton(c, BTN_FONT_X, BTN_FONT_W);
+        drawLightIconButton(c, BTN_LIGHT_X, BTN_LIGHT_W);
     }
 
     private void drawClock(Canvas c) {
@@ -467,34 +478,163 @@ public final class DashboardView extends View {
         }
     }
 
-    private void drawButton(Canvas c, int x, int w, String name, String state, boolean on) {
-        rect(c, x, 499, w, 39, on ? green : line);
-        txt(c, name, x + 12, 525, 17, on ? bg : white);
-        right(c, state, x + w - 13, 525, 17, on ? bg : grey, 70);
+    private void drawPillBg(Canvas c, int x, int w, int fillCol, int strokeCol) {
+        tmpRect.set(x, BAR_Y, x + w, BAR_Y + BAR_H);
+        iconPaint.setStyle(Paint.Style.FILL);
+        iconPaint.setColor(fillCol);
+        c.drawRoundRect(tmpRect, 6f, 6f, iconPaint);
+        if (strokeCol != 0) {
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(1.5f);
+            iconPaint.setColor(strokeCol);
+            c.drawRoundRect(tmpRect, 6f, 6f, iconPaint);
+        }
+    }
+
+    private void drawSettingsIconButton(Canvas c, int x, int w) {
+        drawPillBg(c, x, w, line, 0);
+        float cx = x + w / 2f;
+        float cy = BAR_Y + BAR_H / 2f;
+        int col = connected ? green : orange;
+        iconPaint.setStyle(Paint.Style.STROKE);
+        iconPaint.setStrokeWidth(2.2f);
+        iconPaint.setStrokeCap(Paint.Cap.ROUND);
+        iconPaint.setColor(col);
+        // Clean link/network arcs icon
+        tmpRect.set(cx - 10f, cy - 5f, cx + 10f, cy + 15f);
+        c.drawArc(tmpRect, 225f, 90f, false, iconPaint);
+        tmpRect.set(cx - 6f, cy - 1f, cx + 6f, cy + 11f);
+        c.drawArc(tmpRect, 225f, 90f, false, iconPaint);
+        iconPaint.setStyle(Paint.Style.FILL);
+        c.drawCircle(cx, cy + 6.5f, 2.2f, iconPaint);
+    }
+
+    private void drawFontIconButton(Canvas c, int x, int w) {
+        boolean custom = fontMode != 0;
+        drawPillBg(c, x, w, line, custom ? orange : 0);
+        txt(c, "Aa", x + 10, BAR_Y + 25, 16, custom ? orange : white, 26);
+        right(c, FONT_SHORT[fontMode], x + w - 10, BAR_Y + 25, 15, custom ? orange : grey, 42);
+    }
+
+    private void drawLightIconButton(Canvas c, int x, int w) {
+        boolean tinted = light != 0;
+        drawPillBg(c, x, w, line, tinted ? orange : 0);
+        float cx = x + w / 2f;
+        float cy = BAR_Y + BAR_H / 2f;
+        int col = tinted ? orange : white;
+        iconPaint.setStrokeCap(Paint.Cap.ROUND);
+
+        if (light == 0) {
+            // Standard: crisp sun icon
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(2f);
+            iconPaint.setColor(col);
+            c.drawCircle(cx, cy, 4.8f, iconPaint);
+            for (int i = 0; i < 8; i++) {
+                double a = i * Math.PI / 4.0;
+                float r1 = 7.4f, r2 = 10.2f;
+                c.drawLine(cx + (float) Math.cos(a) * r1, cy + (float) Math.sin(a) * r1,
+                        cx + (float) Math.cos(a) * r2, cy + (float) Math.sin(a) * r2, iconPaint);
+            }
+        } else if (light == 1) {
+            // Eye-care: crisp eye icon
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeWidth(2.1f);
+            iconPaint.setColor(col);
+            tmpPath.reset();
+            tmpPath.moveTo(cx - 11f, cy);
+            tmpPath.quadTo(cx, cy - 10.5f, cx + 11f, cy);
+            tmpPath.quadTo(cx, cy + 10.5f, cx - 11f, cy);
+            tmpPath.close();
+            c.drawPath(tmpPath, iconPaint);
+            iconPaint.setStyle(Paint.Style.FILL);
+            c.drawCircle(cx, cy, 3.2f, iconPaint);
+        } else {
+            // Night: crisp crescent moon icon
+            iconPaint.setStyle(Paint.Style.FILL);
+            iconPaint.setColor(col);
+            c.drawCircle(cx - 1f, cy, 8.2f, iconPaint);
+            iconPaint.setColor(line);
+            c.drawCircle(cx + 3.2f, cy - 2.6f, 6.8f, iconPaint);
+        }
+    }
+
+    private void drawMicIconButton(Canvas c, int x, int w, boolean on) {
+        drawPillBg(c, x, w, on ? green : line, 0);
+        float cx = x + w / 2f;
+        float cy = BAR_Y + BAR_H / 2f;
+        int col = on ? bg : grey;
+
+        iconPaint.setStyle(Paint.Style.FILL);
+        iconPaint.setColor(col);
+        // Mic capsule
+        tmpRect.set(cx - 3.6f, cy - 9.5f, cx + 3.6f, cy + 1.5f);
+        c.drawRoundRect(tmpRect, 3.6f, 3.6f, iconPaint);
+
+        // Mic cradle + stem
+        iconPaint.setStyle(Paint.Style.STROKE);
+        iconPaint.setStrokeWidth(2f);
+        iconPaint.setStrokeCap(Paint.Cap.ROUND);
+        tmpRect.set(cx - 6.8f, cy - 5.5f, cx + 6.8f, cy + 5.2f);
+        c.drawArc(tmpRect, 0f, 180f, false, iconPaint);
+        c.drawLine(cx, cy + 5.4f, cx, cy + 9.2f, iconPaint);
+        c.drawLine(cx - 4.2f, cy + 9.2f, cx + 4.2f, cy + 9.2f, iconPaint);
+
+        if (!on) {
+            // Clean mute diagonal slash
+            iconPaint.setStrokeWidth(2.2f);
+            iconPaint.setColor(red);
+            c.drawLine(cx - 9.5f, cy - 8.5f, cx + 9.5f, cy + 8.5f, iconPaint);
+        }
+    }
+
+    private void drawSpeakerIconButton(Canvas c, int x, int w, boolean on) {
+        drawPillBg(c, x, w, on ? green : line, 0);
+        float cx = x + w / 2f;
+        float cy = BAR_Y + BAR_H / 2f;
+        int col = on ? bg : grey;
+
+        // Speaker cone body
+        iconPaint.setStyle(Paint.Style.FILL);
+        iconPaint.setColor(col);
+        tmpPath.reset();
+        tmpPath.moveTo(cx - 10f, cy - 3.5f);
+        tmpPath.lineTo(cx - 5.5f, cy - 3.5f);
+        tmpPath.lineTo(cx - 0.5f, cy - 8.5f);
+        tmpPath.lineTo(cx - 0.5f, cy + 8.5f);
+        tmpPath.lineTo(cx - 5.5f, cy + 3.5f);
+        tmpPath.lineTo(cx - 10f, cy + 3.5f);
+        tmpPath.close();
+        c.drawPath(tmpPath, iconPaint);
+
+        iconPaint.setStyle(Paint.Style.STROKE);
+        iconPaint.setStrokeWidth(2f);
+        iconPaint.setStrokeCap(Paint.Cap.ROUND);
+        if (on) {
+            iconPaint.setColor(col);
+            tmpRect.set(cx - 3.5f, cy - 5.5f, cx + 5.5f, cy + 5.5f);
+            c.drawArc(tmpRect, -48f, 96f, false, iconPaint);
+            tmpRect.set(cx - 5.5f, cy - 8.8f, cx + 9.5f, cy + 8.8f);
+            c.drawArc(tmpRect, -48f, 96f, false, iconPaint);
+        } else {
+            iconPaint.setColor(red);
+            c.drawLine(cx + 3f, cy - 4.2f, cx + 10f, cy + 4.2f, iconPaint);
+            c.drawLine(cx + 10f, cy - 4.2f, cx + 3f, cy + 4.2f, iconPaint);
+        }
     }
 
     private void drawBottomBar(Canvas c) {
         int mins = sys.optInt("up", 0) / 60;
         String host = sys.optString("host", "DESKPULSE").toUpperCase(Locale.ROOT);
-        txt(c, fmt("%s · 根 %d%% · 运行 %02d:%02d", host, sys.optInt("disk", 0), mins / 60, mins % 60),
-                47, 523, 15, grey, 345);
+        txt(c, fmt("%s  /  SYSTEM    ·    根分区 %d%%    ·    运行 %02d:%02d",
+                        host, sys.optInt("disk", 0), mins / 60, mins % 60),
+                47, 523, 15, grey, 735);
 
-        // Settings button
-        rect(c, 404, 499, 72, 39, line);
-        txt(c, "连接", 422, 525, 16, white, 52);
-
-        // Font theme button
-        rect(c, 486, 499, 138, 39, line);
-        txt(c, "字体", 497, 525, 16, grey, 42);
-        right(c, FONT_NAMES[fontMode] + " ›", 615, 525, 16, fontMode == 0 ? white : orange, 72);
-
-        // Display theme button
-        rect(c, 634, 499, 138, 39, line);
-        txt(c, "显示", 645, 525, 16, grey, 42);
-        right(c, LIGHT_NAMES[light] + " ›", 763, 525, 16, light == 0 ? white : orange, 72);
-
-        drawButton(c, 782, 179, "麦克风 IN", micOn ? "ON" : "OFF", micOn);
-        drawButton(c, 971, 179, "扬声器 OUT", speakerOn ? "ON" : "OFF", speakerOn);
+        drawSettingsIconButton(c, BTN_CONN_X, BTN_CONN_W);
+        drawFontIconButton(c, BTN_FONT_X, BTN_FONT_W);
+        drawLightIconButton(c, BTN_LIGHT_X, BTN_LIGHT_W);
+        drawMicIconButton(c, BTN_MIC_X, BTN_MIC_W, micOn);
+        drawSpeakerIconButton(c, BTN_SPK_X, BTN_SPK_W, speakerOn);
     }
 
     @Override
@@ -516,19 +656,20 @@ public final class DashboardView extends View {
                     return true;
                 }
             }
-            if (y >= 494) {
-                if (x >= 486 && x <= 624) actions.onCycleFont();
-                else if (x >= 634 && x <= 772) actions.onCycleLight();
+            if (y >= 492) {
+                if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) actions.onOpenSettings();
+                else if (x >= BTN_FONT_X && x <= BTN_FONT_X + BTN_FONT_W) actions.onCycleFont();
+                else if (x >= BTN_LIGHT_X && x <= BTN_LIGHT_X + BTN_LIGHT_W) actions.onCycleLight();
             }
             return true;
         }
 
-        if (y >= 494) {
-            if (x >= 404 && x <= 476) actions.onOpenSettings();
-            else if (x >= 486 && x <= 624) actions.onCycleFont();
-            else if (x >= 634 && x <= 772) actions.onCycleLight();
-            else if (x >= 782 && x <= 961) actions.onToggleMic();
-            else if (x >= 971 && x <= 1150) actions.onToggleSpeaker();
+        if (y >= 492) {
+            if (x >= BTN_CONN_X && x <= BTN_CONN_X + BTN_CONN_W) actions.onOpenSettings();
+            else if (x >= BTN_FONT_X && x <= BTN_FONT_X + BTN_FONT_W) actions.onCycleFont();
+            else if (x >= BTN_LIGHT_X && x <= BTN_LIGHT_X + BTN_LIGHT_W) actions.onCycleLight();
+            else if (x >= BTN_MIC_X && x <= BTN_MIC_X + BTN_MIC_W) actions.onToggleMic();
+            else if (x >= BTN_SPK_X && x <= BTN_SPK_X + BTN_SPK_W) actions.onToggleSpeaker();
         }
         return true;
     }

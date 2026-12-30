@@ -47,6 +47,10 @@ type Manager struct {
 	holdWifi     bool
 	blankWifi    int
 	recheckCh    chan struct{}
+
+	capMu        sync.Mutex
+	capBytes     []byte
+	capAt        time.Time
 }
 
 func NewManager(store *config.Store) *Manager {
@@ -123,6 +127,49 @@ func (m *Manager) LaunchNow(ctx context.Context) error {
 		return fmt.Errorf("no ADB device found")
 	}
 	return m.attachAndLaunch(ctx, *chosen, cfg)
+}
+
+// Screencap captures the active (or first available) ADB phone screen as PNG,
+// with a short server-side cache to avoid overloading the device.
+func (m *Manager) Screencap(ctx context.Context) ([]byte, error) {
+	m.capMu.Lock()
+	defer m.capMu.Unlock()
+
+	if len(m.capBytes) > 8 && time.Since(m.capAt) < 800*time.Millisecond {
+		cp := make([]byte, len(m.capBytes))
+		copy(cp, m.capBytes)
+		return cp, nil
+	}
+
+	m.mu.RLock()
+	tid := m.activeTID
+	if tid == "" && len(m.devices) > 0 {
+		tid = m.devices[0].TransportID
+	}
+	m.mu.RUnlock()
+
+	if tid == "" {
+		devs, err := m.listDevices(ctx)
+		if err != nil || len(devs) == 0 {
+			return nil, fmt.Errorf("no ADB device connected")
+		}
+		tid = devs[0].TransportID
+	}
+
+	tctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(tctx, "adb", "-t", tid, "exec-out", "screencap", "-p").Output()
+	if err != nil {
+		return nil, fmt.Errorf("adb screencap: %w", err)
+	}
+	if len(out) < 8 || string(out[:4]) != "\x89PNG" {
+		return nil, fmt.Errorf("invalid PNG screencap output (%d bytes)", len(out))
+	}
+	m.capBytes = out
+	m.capAt = time.Now()
+	cp := make([]byte, len(out))
+	copy(cp, out)
+	return cp, nil
 }
 
 func (m *Manager) Detach() {

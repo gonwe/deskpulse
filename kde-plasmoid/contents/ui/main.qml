@@ -12,6 +12,8 @@ PlasmoidItem {
     property string feedbackMsg: ""
     property bool busy: false
     property bool showPairing: false
+    property bool showPreview: false
+    property int previewSeq: 0
 
     readonly property string apiBase: (Plasmoid.configuration.apiBase || "http://127.0.0.1:15955").replace(/\/+$/, "")
     readonly property int pollMs: Math.max(1, Plasmoid.configuration.pollIntervalSec || 3) * 1000
@@ -169,7 +171,12 @@ PlasmoidItem {
         running: true
         repeat: true
         triggeredOnStart: true
-        onTriggered: root.refreshStatus()
+        onTriggered: {
+            root.refreshStatus()
+            if (root.expanded && root.showPreview && root.daemonOnline) {
+                root.previewSeq += 1
+            }
+        }
     }
 
     Timer {
@@ -307,13 +314,53 @@ PlasmoidItem {
             }
 
             // Primary action: Launch / Wake Dashboard
-            QQC2.Button {
+            RowLayout {
                 Layout.fillWidth: true
-                enabled: root.daemonOnline && !root.busy && root.currentMode !== "off"
-                icon.name: "media-playback-start"
-                text: root.phoneConnected ? "重新唤醒手机仪表盘" : "一键启动手机仪表盘 (ADB)"
-                highlighted: true
-                onClicked: root.launchPanel()
+                spacing: Kirigami.Units.smallSpacing
+
+                QQC2.Button {
+                    Layout.fillWidth: true
+                    enabled: root.daemonOnline && !root.busy && root.currentMode !== "off"
+                    icon.name: "media-playback-start"
+                    text: root.phoneConnected ? "重新唤醒仪表盘" : "启动手机仪表盘 (ADB)"
+                    highlighted: true
+                    onClicked: root.launchPanel()
+                }
+
+                QQC2.Button {
+                    enabled: root.daemonOnline
+                    icon.name: "view-preview"
+                    text: root.showPreview ? "收起预览" : "预览画面"
+                    checkable: true
+                    checked: root.showPreview
+                    onClicked: {
+                        root.showPreview = !root.showPreview
+                        if (root.showPreview) root.previewSeq += 1
+                    }
+                }
+            }
+
+            // Collapsible Live Phone Screen Preview
+            Rectangle {
+                visible: root.showPreview && root.daemonOnline
+                Layout.fillWidth: true
+                implicitHeight: Math.round(width * 9 / 20)
+                radius: Kirigami.Units.smallSpacing
+                color: "#0a0b09"
+                border.color: Qt.rgba(Kirigami.Theme.textColor.r, Kirigami.Theme.textColor.g, Kirigami.Theme.textColor.b, 0.2)
+                border.width: 1
+                clip: true
+
+                Image {
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    fillMode: Image.PreserveAspectFit
+                    cache: false
+                    asynchronous: true
+                    source: root.showPreview && root.daemonOnline
+                            ? (root.apiBase + "/api/preview.png?seq=" + root.previewSeq)
+                            : ""
+                }
             }
 
             // Connection Mode card

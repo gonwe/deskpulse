@@ -18,7 +18,7 @@ func OpenSettingsWindow(url string) {
 	}
 	for _, bin := range chromiumBins {
 		if path, err := exec.LookPath(bin); err == nil {
-			cmd := exec.Command(path, "--app="+url, "--window-size=600,760")
+			cmd := exec.Command(path, "--app="+url, "--window-size=640,880")
 			if err := cmd.Start(); err == nil {
 				go func() { _ = cmd.Wait() }()
 				return

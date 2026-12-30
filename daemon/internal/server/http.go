@@ -78,6 +78,7 @@ func (c *ControlServer) Start(ctx context.Context) error {
 	mux.HandleFunc("/api/launch", c.handleLaunch)
 	mux.HandleFunc("/api/light", c.handleLight)
 	mux.HandleFunc("/api/font", c.handleFont)
+	mux.HandleFunc("/api/preview.png", c.handlePreview)
 	mux.HandleFunc("/api/config", c.handleConfig)
 	mux.HandleFunc("/api/geocode", c.handleGeocode)
 	mux.HandleFunc("/api/token/rotate", c.handleTokenRotate)
@@ -211,6 +212,22 @@ func (c *ControlServer) handleFont(w http.ResponseWriter, r *http.Request) {
 	}
 	c.stream.SetFont(body.Font)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "font": body.Font})
+}
+
+func (c *ControlServer) handlePreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "GET required"})
+		return
+	}
+	png, err := c.adbMgr.Screencap(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(png)
 }
 
 func (c *ControlServer) handleConfig(w http.ResponseWriter, r *http.Request) {

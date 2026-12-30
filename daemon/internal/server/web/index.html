@@ -93,6 +93,22 @@
   }
   .pair-line { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; }
   .geo-list { display: flex; flex-wrap: wrap; gap: 6px; }
+  .preview-frame {
+    position: relative; width: 100%; aspect-ratio: 20 / 9;
+    background: #0a0b09; border: 2px solid #3c3a32; border-radius: 12px;
+    overflow: hidden; display: flex; align-items: center; justify-content: center;
+  }
+  .preview-frame img {
+    width: 100%; height: 100%; object-fit: contain; display: none;
+  }
+  .preview-frame img.ready { display: block; }
+  .preview-empty {
+    color: var(--muted); font-size: 12px; text-align: center; padding: 12px;
+  }
+  .preview-meta {
+    font-size: 11px; color: var(--muted); font-weight: 500; text-transform: none;
+    display: flex; align-items: center; gap: 8px;
+  }
   .toast {
     position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
     background: var(--accent); color: #161512; padding: 8px 16px; border-radius: 999px;
@@ -116,6 +132,21 @@
       </div>
     </div>
     <div class="pill" id="statusPill">连接中</div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">
+      <span>手机画面实时预览</span>
+      <div class="preview-meta">
+        <span id="previewTime">等待获取...</span>
+        <label class="check" style="font-size:12px;gap:5px"><input id="autoPreview" type="checkbox" checked> 自动刷新</label>
+        <button class="sm" onclick="refreshPreview(true)">刷新</button>
+      </div>
+    </div>
+    <div class="preview-frame">
+      <img id="previewImg" alt="Phone Screen Preview">
+      <div class="preview-empty" id="previewEmpty">正在通过 ADB 获取手机当前画面...</div>
+    </div>
   </div>
 
   <div class="card">
@@ -448,20 +479,20 @@ async function searchCity() {
 }
 
 async function launchPhone() {
-  try { await api('POST', '/api/launch'); toast('已唤醒手机仪表盘'); refreshStatus(); }
+  try { await api('POST', '/api/launch'); toast('已唤醒手机仪表盘'); refreshStatus(); setTimeout(() => refreshPreview(true), 800); }
   catch (e) { toast('唤醒失败: ' + e.message); }
 }
 async function setMode(m) {
-  try { await api('POST', '/api/mode', { mode: m }); toast('已切换模式: ' + m.toUpperCase()); refreshStatus(); }
+  try { await api('POST', '/api/mode', { mode: m }); toast('已切换模式: ' + m.toUpperCase()); refreshStatus(); setTimeout(() => refreshPreview(true), 900); }
   catch (e) { toast('切换失败: ' + e.message); }
 }
 async function setLight(v) {
-  try { await api('POST', '/api/light', { light: v }); toast('已切换显示主题'); refreshStatus(); }
+  try { await api('POST', '/api/light', { light: v }); toast('已切换显示主题'); refreshStatus(); setTimeout(() => refreshPreview(true), 600); }
   catch (e) { toast('切换失败: ' + e.message); }
 }
 async function setFont(v) {
   const names = ['默认', 'EVA 风格', '工控风格'];
-  try { await api('POST', '/api/font', { font: v }); toast('已切换字体: ' + names[v]); refreshStatus(); }
+  try { await api('POST', '/api/font', { font: v }); toast('已切换字体: ' + names[v]); refreshStatus(); setTimeout(() => refreshPreview(true), 600); }
   catch (e) { toast('切换失败: ' + e.message); }
 }
 async function rotateToken() {
@@ -485,8 +516,40 @@ function copyToken() {
   }
 }
 
+let previewBusy = false;
+function refreshPreview(force) {
+  if (previewBusy) return;
+  const autoBox = document.getElementById('autoPreview');
+  if (!force && (document.hidden || (autoBox && !autoBox.checked))) return;
+  previewBusy = true;
+  const url = '/api/preview.png?t=' + Date.now();
+  const img = new Image();
+  img.onload = () => {
+    const target = document.getElementById('previewImg');
+    target.src = url;
+    target.classList.add('ready');
+    document.getElementById('previewEmpty').style.display = 'none';
+    const now = new Date();
+    document.getElementById('previewTime').textContent =
+      '更新于 ' + now.toTimeString().slice(0, 8);
+    previewBusy = false;
+  };
+  img.onerror = () => {
+    const target = document.getElementById('previewImg');
+    if (!target.classList.contains('ready')) {
+      document.getElementById('previewEmpty').textContent =
+        '暂未获取到手机画面（请确认手机已接入 ADB）';
+    }
+    document.getElementById('previewTime').textContent = '未连接 ADB';
+    previewBusy = false;
+  };
+  img.src = url;
+}
+
 refreshStatus();
+refreshPreview(true);
 setInterval(refreshStatus, 2500);
+setInterval(() => refreshPreview(false), 2500);
 </script>
 </body>
 </html>
