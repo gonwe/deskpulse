@@ -241,6 +241,12 @@ public final class DashboardView extends View {
         return Math.round(n) + " B/s";
     }
 
+    private static String formatGB(double gb) {
+        if (gb >= 1000.0) return fmt("%.2f TB", gb / 1024.0);
+        if (gb >= 100.0) return Math.round(gb) + " GB";
+        return fmt("%.1f GB", gb);
+    }
+
     private static String val(int n, String unit) {
         return n < 0 ? "—" : (n + unit);
     }
@@ -345,37 +351,58 @@ public final class DashboardView extends View {
         }
 
         String hm = fmt("%tH:%<tM", now);
-        txt(c, hm, 39, 191, 151, white);
-        float secX = Math.max(330f, Math.min(430f, 39f + p.measureText(hm) + 18f));
-        txt(c, fmt("%tS", now), secX, 132, 55, orange);
-        txt(c, new SimpleDateFormat("MM月dd日 EEEE", Locale.CHINA).format(now), 50, 237, 26, white);
-        rect(c, 48, 257, 529, 1, line);
+        txt(c, hm, 39, 177, 146, white);
+        float secX = Math.max(326f, Math.min(430f, 39f + p.measureText(hm) + 18f));
+        txt(c, fmt("%tS", now), secX, 118, 53, orange);
+        txt(c, new SimpleDateFormat("MM月dd日 EEEE", Locale.CHINA).format(now), 50, 219, 25, white);
+        rect(c, 48, 236, 529, 1, line);
 
         if (wx == null || wx.optInt("code", -1) < 0) {
-            txt(c, "天气数据等待更新", 49, 308, 20, grey);
+            txt(c, "天气与空气质量等待更新", 49, 294, 20, grey);
             return;
         }
-        txt(c, wx.optInt("temp") + "°", 47, 320, 54, white);
-        txt(c, wxDesc(wx.optInt("code", -1)) + " · " + wx.optString("city", ""), 164, 307, 23, white, 190);
+        txt(c, wx.optInt("temp") + "°", 47, 292, 48, white);
+        txt(c, wxDesc(wx.optInt("code", -1)) + " · " + wx.optString("city", ""), 152, 285, 22, white, 195);
         right(c, "↑" + wx.optInt("high") + "° ↓" + wx.optInt("low") + "°  体感 " + wx.optInt("feels") + "°",
-                577, 307, 19, grey, 220);
+                577, 285, 18, grey, 225);
+
+        // Air Quality compact strip integrated directly below Weather
+        int aqi = wx.optInt("aqi", -1);
+        int aqiCol = aqi < 0 ? grey : aqi > 80 ? red : aqi > 40 ? orange : green;
+        String aqiDesc = aqi < 0 ? "等待更新" : aqi <= 20 ? "优" : aqi <= 40 ? "良" : aqi <= 60 ? "中等" : aqi <= 80 ? "较差" : aqi <= 100 ? "很差" : "极差";
+        rect(c, 48, 309, 4, 15, aqiCol);
+        txt(c, "AQI " + val(aqi, "") + " " + aqiDesc, 60, 322, 16, aqiCol, 185);
+        int pm25 = wx.optInt("pm25", -1);
+        int pm10 = wx.optInt("pm10", -1);
+        int o3 = wx.optInt("o3", -1);
+        right(c, "PM2.5 " + val(pm25, "") + "  PM10 " + val(pm10, "") + "  O₃ " + val(o3, ""),
+                577, 322, 15, grey, 320);
     }
 
     private void drawMiddle(Canvas c) {
-        int aqi = wx != null ? wx.optInt("aqi", -1) : -1;
-        int col = aqi < 0 ? grey : aqi > 80 ? red : aqi > 40 ? orange : green;
-        card(c, 600, 18, 152, col);
-        txt(c, "空气质量", 616, 49, 18, white);
-        right(c, "EU AQI", 852, 49, 15, grey, 90);
-        txt(c, val(aqi, ""), 613, 109, 59, col);
-        String aqiDesc = aqi < 0 ? "等待更新" : aqi <= 20 ? "优" : aqi <= 40 ? "良" : aqi <= 60 ? "中等" : aqi <= 80 ? "较差" : aqi <= 100 ? "很差" : "极差";
-        right(c, aqiDesc, 852, 102, 22, col, 120);
-        rect(c, 616, 119, 238, 1, line);
-        int pm25 = wx != null ? wx.optInt("pm25", -1) : -1;
-        int pm10 = wx != null ? wx.optInt("pm10", -1) : -1;
-        int o3 = wx != null ? wx.optInt("o3", -1) : -1;
-        txt(c, "PM2.5 " + val(pm25, "") + "  PM10 " + val(pm10, "") + "  O₃ " + val(o3, ""), 615, 149, 15, grey, 240);
+        // Top card: Storage Usage (used GB / total GB / available GB / percent bar)
+        int disk = sys.optInt("disk", 0);
+        double diskUsed = sys.optDouble("disk_used_gb", -1);
+        double diskTotal = sys.optDouble("disk_total_gb", -1);
+        double diskAvail = sys.optDouble("disk_avail_gb", -1);
+        int diskCol = disk >= 90 ? red : disk >= 80 ? orange : green;
 
+        card(c, 600, 18, 152, diskCol);
+        txt(c, "存储占用", 616, 49, 18, white);
+        String availStr = diskAvail >= 0 ? ("余 " + formatGB(diskAvail)) : "根分区 /";
+        right(c, availStr, 852, 49, 15, grey, 130);
+
+        String usedMain = diskUsed >= 0 ? formatGB(diskUsed) : (disk + "%");
+        txt(c, usedMain, 614, 105, 42, white, 158);
+        right(c, disk + "%", 852, 84, 21, diskCol, 76);
+        if (diskTotal > 0) {
+            right(c, "/ " + formatGB(diskTotal), 852, 108, 15, grey, 94);
+        }
+        for (int i = 0; i < 40; i++) {
+            rect(c, 616 + i * 6, 132, 4, 18, (i * 2.5 < disk) ? diskCol : line);
+        }
+
+        // Bottom card: Optional AI Quota (or System/Network overview when quota disabled)
         boolean showQuota = quota != null && quota.optBoolean("enabled", false) && quota.optJSONObject("primary") != null;
         if (showQuota) {
             JSONObject q1 = quota.optJSONObject("primary");
@@ -394,19 +421,19 @@ public final class DashboardView extends View {
                 rect(c, 616 + i * 6, 294, 4, 18, (rem >= 0 && i * 2.5 < rem) ? orange : line);
             }
         } else {
-            // Standalone system disk/network card when AI quota is disabled
-            int disk = sys.optInt("disk", 0);
             card(c, 600, 180, 152, green);
-            txt(c, "根分区占用", 616, 212, 18, white);
+            txt(c, "网络与系统", 616, 212, 18, white);
             right(c, sys.optString("net_iface", "LINUX"), 852, 212, 15, grey, 110);
-            txt(c, disk + "%", 614, 267, 49, disk >= 90 ? red : white);
             int mins = sys.optInt("up", 0) / 60;
-            right(c, fmt("已运行 %d:%02d", mins / 60, mins % 60), 852, 250, 16, grey, 130);
+            txt(c, fmt("%02d:%02d", mins / 60, mins % 60), 614, 267, 46, white);
             if (!sys.isNull("ping_ms")) {
-                right(c, "延迟 " + sys.optInt("ping_ms") + " ms", 852, 274, 15, grey, 120);
+                right(c, "延迟 " + sys.optInt("ping_ms") + " ms", 852, 250, 16, green, 120);
             }
-            for (int i = 0; i < 40; i++) {
-                rect(c, 616 + i * 6, 294, 4, 18, (i * 2.5 < disk) ? (disk >= 90 ? red : green) : line);
+            right(c, "持续运行", 852, 274, 15, grey, 110);
+            rect(c, 616, 294, 236, 1, line);
+            if (!sys.isNull("gpu_mem_total_gb")) {
+                txt(c, fmt("显存 %.1f / %.1f GB", sys.optDouble("gpu_mem_used_gb", 0), sys.optDouble("gpu_mem_total_gb", 0)),
+                        616, 316, 15, grey, 236);
             }
         }
     }
@@ -442,11 +469,31 @@ public final class DashboardView extends View {
         int gpuUtil = sys.isNull("gpu_util") ? -1 : (int) Math.round(sys.optDouble("gpu_util"));
         int pingMs = sys.isNull("ping_ms") ? -1 : sys.optInt("ping_ms");
 
+        int cpuActive = sys.optInt("cpu_active_cores", -1);
+        int cpuTotal = sys.optInt("cpu_total_cores", 0);
+        int gpuActive = sys.isNull("gpu_active_cores") ? -1 : sys.optInt("gpu_active_cores", -1);
+        int gpuTotal = sys.isNull("gpu_total_cores") ? 0 : sys.optInt("gpu_total_cores", 0);
+
+        String cpuCoreTag = cpuTotal > 0 ? (cpuActive + "/" + cpuTotal + " 核") : "";
+        String gpuCoreTag = "";
+        if (gpuTotal > 0 && gpuActive >= 0) {
+            gpuCoreTag = gpuActive + "/" + gpuTotal + " 核";
+        } else if (!sys.isNull("gpu_mem_total_gb")) {
+            gpuCoreTag = fmt("%.1f/%.0fG", sys.optDouble("gpu_mem_used_gb", 0), sys.optDouble("gpu_mem_total_gb", 0));
+        }
+
+        String[] topRight = {
+                cpuCoreTag,
+                gpuCoreTag,
+                "",
+                "↑ " + rate(sys.optDouble("net_up_bps", -1)) + "  " + val(pingMs, " ms")
+        };
+
         String[] sub = {
                 val(cpuTemp, "°C"),
                 val(gpuTemp, "°C") + "  " + val(gpuPow, " W"),
                 fmt("%.1f / %d GB", sys.optDouble("ram_used_gb", 0), Math.round(sys.optDouble("ram_total_gb", 0))),
-                "↑ " + rate(sys.optDouble("net_up_bps", -1)) + "  " + val(pingMs, " ms")
+                ""
         };
 
         for (int i = 0; i < 4; i++) {
@@ -454,6 +501,9 @@ public final class DashboardView extends View {
             int col = i < 2 ? orange : green;
             card(c, x, 343, 151, col);
             txt(c, titles[i], x + 15, 374, 18, col);
+            if (!topRight[i].isEmpty()) {
+                right(c, topRight[i], x + 254, 375, i == 3 ? 14 : 15, grey, 165);
+            }
             String mainVal;
             if (i == 3) {
                 mainVal = rate(sys.optDouble("net_down_bps", -1));
@@ -463,10 +513,8 @@ public final class DashboardView extends View {
                 mainVal = hist[i][59] + "%";
             }
             txt(c, mainVal, x + 14, 420, i == 3 ? 34 : 43, white);
-            if (i != 3) {
+            if (!sub[i].isEmpty()) {
                 right(c, sub[i], x + 254, 416, 16, (i == 0 && cpuTemp >= 90) ? red : grey, 140);
-            } else {
-                right(c, sub[i], x + 254, 375, 14, grey, 165);
             }
             for (int j = 0; j < 3; j++) rect(c, x + 15, 438 + j * 19, 240, 1, line);
             int max = i == 3 ? 1024 : 100;
@@ -625,10 +673,17 @@ public final class DashboardView extends View {
 
     private void drawBottomBar(Canvas c) {
         int mins = sys.optInt("up", 0) / 60;
-        String host = sys.optString("host", "DESKPULSE").toUpperCase(Locale.ROOT);
-        txt(c, fmt("%s  /  SYSTEM    ·    根分区 %d%%    ·    运行 %02d:%02d",
-                        host, sys.optInt("disk", 0), mins / 60, mins % 60),
-                47, 523, 15, grey, 735);
+        StringBuilder footer = new StringBuilder();
+        footer.append(fmt("运行 %02d:%02d", mins / 60, mins % 60));
+        if (!sys.isNull("gpu_mem_total_gb") && sys.optDouble("gpu_mem_total_gb", 0) > 0) {
+            footer.append(fmt("   ·   显存 %.1f / %.1f GB",
+                    sys.optDouble("gpu_mem_used_gb", 0), sys.optDouble("gpu_mem_total_gb", 0)));
+        }
+        String nic = sys.optString("net_iface", "");
+        if (!nic.isEmpty()) {
+            footer.append("   ·   ").append(nic);
+        }
+        txt(c, footer.toString(), 47, 523, 15, grey, 735);
 
         drawSettingsIconButton(c, BTN_CONN_X, BTN_CONN_W);
         drawFontIconButton(c, BTN_FONT_X, BTN_FONT_W);

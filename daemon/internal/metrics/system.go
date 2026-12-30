@@ -22,21 +22,30 @@ type ProcEntry struct {
 }
 
 type SystemSnapshot struct {
-	Host        string      `json:"host"`
-	CPUPercent  float64     `json:"cpu"`
-	CPUTemp     *float64    `json:"cpu_temp,omitempty"`
-	GPUUtil     *float64    `json:"gpu_util,omitempty"`
-	GPUTemp     *float64    `json:"gpu_temp,omitempty"`
-	GPUPower    *float64    `json:"gpu_power,omitempty"`
-	RAMUsedGB   float64     `json:"ram_used_gb"`
-	RAMTotalGB  float64     `json:"ram_total_gb"`
-	NetDownBps  float64     `json:"net_down_bps"`
-	NetUpBps    float64     `json:"net_up_bps"`
-	NetIface    string      `json:"net_iface"`
-	PingMs      *int        `json:"ping_ms,omitempty"`
-	DiskPercent int         `json:"disk"`
-	UptimeSec   int64       `json:"up"`
-	TopProcs    []ProcEntry `json:"top,omitempty"`
+	Host           string      `json:"host"`
+	CPUPercent     float64     `json:"cpu"`
+	CPUTemp        *float64    `json:"cpu_temp,omitempty"`
+	CPUActiveCores int         `json:"cpu_active_cores"`
+	CPUTotalCores  int         `json:"cpu_total_cores"`
+	GPUUtil        *float64    `json:"gpu_util,omitempty"`
+	GPUTemp        *float64    `json:"gpu_temp,omitempty"`
+	GPUPower       *float64    `json:"gpu_power,omitempty"`
+	GPUActiveCores *int        `json:"gpu_active_cores,omitempty"`
+	GPUTotalCores  *int        `json:"gpu_total_cores,omitempty"`
+	GPUMemUsedGB   *float64    `json:"gpu_mem_used_gb,omitempty"`
+	GPUMemTotalGB  *float64    `json:"gpu_mem_total_gb,omitempty"`
+	RAMUsedGB      float64     `json:"ram_used_gb"`
+	RAMTotalGB     float64     `json:"ram_total_gb"`
+	NetDownBps     float64     `json:"net_down_bps"`
+	NetUpBps       float64     `json:"net_up_bps"`
+	NetIface       string      `json:"net_iface"`
+	PingMs         *int        `json:"ping_ms,omitempty"`
+	DiskPercent    int         `json:"disk"`
+	DiskUsedGB     float64     `json:"disk_used_gb"`
+	DiskTotalGB    float64     `json:"disk_total_gb"`
+	DiskAvailGB    float64     `json:"disk_avail_gb"`
+	UptimeSec      int64       `json:"up"`
+	TopProcs       []ProcEntry `json:"top,omitempty"`
 }
 
 type cpuTimes struct {
@@ -52,19 +61,23 @@ type netSample struct {
 }
 
 type SystemCollector struct {
-	mu           sync.RWMutex
-	prevCPU      cpuTimes
-	hasCPU       bool
-	prevNet      netSample
-	hasNet       bool
-	prevProcCPU  map[int]uint64
-	prevProcTick uint64
-	topProcs     []ProcEntry
-	pingMs       *int
-	gpuUtil      *float64
-	gpuTemp      *float64
-	gpuPower     *float64
-	hasNvidiaSMI bool
+	mu            sync.RWMutex
+	prevCPU       cpuTimes
+	hasCPU        bool
+	prevCores     []cpuTimes
+	prevNet       netSample
+	hasNet        bool
+	prevProcCPU   map[int]uint64
+	prevProcTick  uint64
+	topProcs      []ProcEntry
+	pingMs        *int
+	gpuUtil       *float64
+	gpuTemp       *float64
+	gpuPower      *float64
+	gpuTotalCores *int
+	gpuMemUsedGB  *float64
+	gpuMemTotalGB *float64
+	hasNvidiaSMI  bool
 }
 
 func NewSystemCollector() *SystemCollector {
@@ -73,10 +86,12 @@ func NewSystemCollector() *SystemCollector {
 		prevProcCPU:  make(map[int]uint64),
 		hasNvidiaSMI: err == nil,
 	}
-	if t, ok := readCPUTimes(); ok {
+	if t, cores, ok := readAllCPUTimes(); ok {
 		c.prevCPU = t
+		c.prevCores = cores
 		c.hasCPU = true
 	}
+	c.gpuTotalCores = detectGPUTotalCores(c.hasNvidiaSMI)
 	return c
 }
 
@@ -93,11 +108,11 @@ func (c *SystemCollector) Sample(hostLabel, netIface string) SystemSnapshot {
 		host = h
 	}
 
-	cpuPct := c.sampleCPU()
+	cpuPct, activeCores, totalCores := c.sampleCPU()
 	cpuTemp := readCPUTemp()
 	ramUsed, ramTotal := readMemoryGB()
 	down, up, iface := c.sampleNet(netIface)
-	diskPct := readDiskPercent("/")
+	diskPct, diskUsed, diskTotal, diskAvail := readDiskStats("/")
 	uptime := readUptimeSec()
 
 	c.mu.RLock()
@@ -107,61 +122,90 @@ func (c *SystemCollector) Sample(hostLabel, netIface string) SystemSnapshot {
 	gu := copyFloatPtr(c.gpuUtil)
 	gt := copyFloatPtr(c.gpuTemp)
 	gp := copyFloatPtr(c.gpuPower)
+	gpuTot := copyIntPtr(c.gpuTotalCores)
+	gmu := copyFloatPtr(c.gpuMemUsedGB)
+	gmt := copyFloatPtr(c.gpuMemTotalGB)
 	c.mu.RUnlock()
 
+	var gpuAct *int
+	if gpuTot != nil && *gpuTot > 0 && gu != nil {
+		v := int(math.Round(float64(*gpuTot) * (*gu) / 100.0))
+		if v == 0 && *gu >= 1.0 {
+			v = 1
+		}
+		if v > *gpuTot {
+			v = *gpuTot
+		}
+		gpuAct = &v
+	}
+
 	return SystemSnapshot{
-		Host:        host,
-		CPUPercent:  round1(cpuPct),
-		CPUTemp:     cpuTemp,
-		GPUUtil:     gu,
-		GPUTemp:     gt,
-		GPUPower:    gp,
-		RAMUsedGB:   round2(ramUsed),
-		RAMTotalGB:  round2(ramTotal),
-		NetDownBps:  math.Max(0, down),
-		NetUpBps:    math.Max(0, up),
-		NetIface:    iface,
-		PingMs:      ping,
-		DiskPercent: diskPct,
-		UptimeSec:   uptime,
-		TopProcs:    top,
+		Host:           host,
+		CPUPercent:     round1(cpuPct),
+		CPUTemp:        cpuTemp,
+		CPUActiveCores: activeCores,
+		CPUTotalCores:  totalCores,
+		GPUUtil:        gu,
+		GPUTemp:        gt,
+		GPUPower:       gp,
+		GPUActiveCores: gpuAct,
+		GPUTotalCores:  gpuTot,
+		GPUMemUsedGB:   gmu,
+		GPUMemTotalGB:  gmt,
+		RAMUsedGB:      round2(ramUsed),
+		RAMTotalGB:     round2(ramTotal),
+		NetDownBps:     math.Max(0, down),
+		NetUpBps:       math.Max(0, up),
+		NetIface:       iface,
+		PingMs:         ping,
+		DiskPercent:    diskPct,
+		DiskUsedGB:     round1(diskUsed),
+		DiskTotalGB:    round1(diskTotal),
+		DiskAvailGB:    round1(diskAvail),
+		UptimeSec:      uptime,
+		TopProcs:       top,
 	}
 }
 
-func (c *SystemCollector) sampleCPU() float64 {
-	cur, ok := readCPUTimes()
+func (c *SystemCollector) sampleCPU() (pct float64, activeCores int, totalCores int) {
+	cur, curCores, ok := readAllCPUTimes()
 	if !ok {
-		return 0
+		return 0, 0, 0
 	}
+	totalCores = len(curCores)
+
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.hasCPU {
 		c.prevCPU = cur
+		c.prevCores = curCores
 		c.hasCPU = true
-		return 0
+		return 0, 0, totalCores
 	}
 	dt := cur.total - c.prevCPU.total
 	di := cur.idle - c.prevCPU.idle
 	c.prevCPU = cur
-	if dt == 0 {
-		return 0
+	if dt > 0 {
+		pct = clamp(float64(dt-di)*100.0/float64(dt), 0, 100)
 	}
-	busy := float64(dt-di) * 100.0 / float64(dt)
-	return clamp(busy, 0, 100)
+	if len(c.prevCores) == len(curCores) {
+		for i := range curCores {
+			cdt := curCores[i].total - c.prevCores[i].total
+			cdi := curCores[i].idle - c.prevCores[i].idle
+			if cdt > 0 {
+				coreBusy := float64(cdt-cdi) * 100.0 / float64(cdt)
+				if coreBusy >= 5.0 {
+					activeCores++
+				}
+			}
+		}
+	}
+	c.prevCores = curCores
+	return pct, activeCores, totalCores
 }
 
-func readCPUTimes() (cpuTimes, bool) {
-	f, err := os.Open("/proc/stat")
-	if err != nil {
-		return cpuTimes{}, false
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	if !sc.Scan() {
-		return cpuTimes{}, false
-	}
-	fields := strings.Fields(sc.Text())
-	if len(fields) < 5 || fields[0] != "cpu" {
+func parseCPULine(fields []string) (cpuTimes, bool) {
+	if len(fields) < 5 {
 		return cpuTimes{}, false
 	}
 	var vals []uint64
@@ -181,6 +225,43 @@ func readCPUTimes() (cpuTimes, bool) {
 		idle += vals[4] // iowait
 	}
 	return cpuTimes{total: total, idle: idle}, true
+}
+
+func readAllCPUTimes() (cpuTimes, []cpuTimes, bool) {
+	f, err := os.Open("/proc/stat")
+	if err != nil {
+		return cpuTimes{}, nil, false
+	}
+	defer f.Close()
+	var overall cpuTimes
+	var hasOverall bool
+	var cores []cpuTimes
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 5 || !strings.HasPrefix(fields[0], "cpu") {
+			if hasOverall {
+				break
+			}
+			continue
+		}
+		t, ok := parseCPULine(fields)
+		if !ok {
+			continue
+		}
+		if fields[0] == "cpu" {
+			overall = t
+			hasOverall = true
+		} else {
+			cores = append(cores, t)
+		}
+	}
+	return overall, cores, hasOverall
+}
+
+func readCPUTimes() (cpuTimes, bool) {
+	t, _, ok := readAllCPUTimes()
+	return t, ok
 }
 
 func readCPUTemp() *float64 {
@@ -379,18 +460,23 @@ func pickBestInterface(stats map[string]*[2]uint64) string {
 	return bestAny
 }
 
-func readDiskPercent(path string) int {
+func readDiskStats(path string) (pct int, usedGB, totalGB, availGB float64) {
 	var st syscall.Statfs_t
 	if err := syscall.Statfs(path, &st); err != nil || st.Blocks == 0 {
-		return 0
+		return 0, 0, 0, 0
 	}
+	bsize := float64(st.Bsize)
+	const gib = 1024.0 * 1024.0 * 1024.0
 	used := st.Blocks - st.Bfree
-	// Match df semantics using non-root available blocks when valid
 	denom := used + st.Bavail
 	if denom == 0 {
 		denom = st.Blocks
 	}
-	return int(math.Round(float64(used) * 100.0 / float64(denom)))
+	pct = int(math.Round(float64(used) * 100.0 / float64(denom)))
+	usedGB = float64(used) * bsize / gib
+	totalGB = float64(st.Blocks) * bsize / gib
+	availGB = float64(st.Bavail) * bsize / gib
+	return pct, usedGB, totalGB, availGB
 }
 
 func readUptimeSec() int64 {
@@ -570,33 +656,81 @@ func (c *SystemCollector) gpuLoop(ctx context.Context) {
 }
 
 func (c *SystemCollector) sampleGPU(ctx context.Context) {
-	var util, temp, power *float64
+	var util, temp, power, memUsed, memTotal *float64
 	if c.hasNvidiaSMI {
-		util, temp, power = readNvidiaGPU(ctx)
+		util, temp, power, memUsed, memTotal = readNvidiaGPU(ctx)
 	}
 	if util == nil && temp == nil {
-		util, temp, power = readAMDGPU()
+		util, temp, power, memUsed, memTotal = readAMDGPU()
 	}
 	c.mu.Lock()
 	c.gpuUtil = util
 	c.gpuTemp = temp
 	c.gpuPower = power
+	c.gpuMemUsedGB = memUsed
+	c.gpuMemTotalGB = memTotal
 	c.mu.Unlock()
 }
 
-func readNvidiaGPU(ctx context.Context) (util, temp, power *float64) {
+func detectGPUTotalCores(hasNvidia bool) *int {
+	if hasNvidia {
+		if py, err := exec.LookPath("python3"); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			code := "import ctypes; l=ctypes.CDLL('libcuda.so.1'); l.cuInit(0); d=ctypes.c_int(); l.cuDeviceGet(ctypes.byref(d),0); v=ctypes.c_int(); l.cuDeviceGetAttribute(ctypes.byref(v),16,d); print(v.value)"
+			if out, err := exec.CommandContext(ctx, py, "-c", code).Output(); err == nil {
+				if v, err := strconv.Atoi(strings.TrimSpace(string(out))); err == nil && v > 0 {
+					return &v
+				}
+			}
+		}
+	}
+	// Fallback: AMD KFD topology compute units (simd_count / simd_per_cu)
+	propsFiles, _ := filepath.Glob("/sys/class/kfd/kfd/topology/nodes/*/properties")
+	for _, pf := range propsFiles {
+		raw, err := os.ReadFile(pf)
+		if err != nil {
+			continue
+		}
+		var simd, perCU int
+		for _, line := range strings.Split(string(raw), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) != 2 {
+				continue
+			}
+			switch fields[0] {
+			case "simd_count":
+				simd, _ = strconv.Atoi(fields[1])
+			case "simd_per_cu":
+				perCU, _ = strconv.Atoi(fields[1])
+			}
+		}
+		if simd > 0 {
+			if perCU <= 0 {
+				perCU = 4
+			}
+			cu := simd / perCU
+			if cu > 0 {
+				return &cu
+			}
+		}
+	}
+	return nil
+}
+
+func readNvidiaGPU(ctx context.Context) (util, temp, power, memUsed, memTotal *float64) {
 	tctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer cancel()
 	out, err := exec.CommandContext(tctx, "nvidia-smi",
-		"--query-gpu=utilization.gpu,temperature.gpu,power.draw",
+		"--query-gpu=utilization.gpu,temperature.gpu,power.draw,memory.used,memory.total",
 		"--format=csv,noheader,nounits").Output()
 	if err != nil {
-		return nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	line := strings.Split(strings.TrimSpace(string(out)), "\n")[0]
 	parts := strings.Split(line, ",")
 	if len(parts) < 3 {
-		return nil, nil, nil
+		return nil, nil, nil, nil, nil
 	}
 	if v, err := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64); err == nil {
 		v = round1(v)
@@ -610,11 +744,21 @@ func readNvidiaGPU(ctx context.Context) (util, temp, power *float64) {
 		v = round1(v)
 		power = &v
 	}
-	return util, temp, power
+	if len(parts) >= 5 {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(parts[3]), 64); err == nil {
+			v = round2(v / 1024.0)
+			memUsed = &v
+		}
+		if v, err := strconv.ParseFloat(strings.TrimSpace(parts[4]), 64); err == nil {
+			v = round2(v / 1024.0)
+			memTotal = &v
+		}
+	}
+	return util, temp, power, memUsed, memTotal
 }
 
-func readAMDGPU() (util, temp, power *float64) {
-	// Busy percent from drm sysfs
+func readAMDGPU() (util, temp, power, memUsed, memTotal *float64) {
+	// Busy percent & VRAM from drm sysfs
 	busyFiles, _ := filepath.Glob("/sys/class/drm/card*/device/gpu_busy_percent")
 	for _, bf := range busyFiles {
 		raw, err := os.ReadFile(bf)
@@ -622,6 +766,19 @@ func readAMDGPU() (util, temp, power *float64) {
 			if v, err := strconv.ParseFloat(strings.TrimSpace(string(raw)), 64); err == nil {
 				v = round1(v)
 				util = &v
+				devDir := filepath.Dir(bf)
+				if uRaw, err := os.ReadFile(filepath.Join(devDir, "mem_info_vram_used")); err == nil {
+					if b, err := strconv.ParseFloat(strings.TrimSpace(string(uRaw)), 64); err == nil {
+						v := round2(b / (1024.0 * 1024.0 * 1024.0))
+						memUsed = &v
+					}
+				}
+				if tRaw, err := os.ReadFile(filepath.Join(devDir, "mem_info_vram_total")); err == nil {
+					if b, err := strconv.ParseFloat(strings.TrimSpace(string(tRaw)), 64); err == nil {
+						v := round2(b / (1024.0 * 1024.0 * 1024.0))
+						memTotal = &v
+					}
+				}
 				break
 			}
 		}
@@ -651,7 +808,7 @@ func readAMDGPU() (util, temp, power *float64) {
 		}
 		break
 	}
-	return util, temp, power
+	return util, temp, power, memUsed, memTotal
 }
 
 func (c *SystemCollector) pingLoop(ctx context.Context, hostFn func() string) {
