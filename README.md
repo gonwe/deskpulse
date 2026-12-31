@@ -1,122 +1,175 @@
+<div align="center">
+
 # DeskPulse
 
-将闲置 Android 手机变成独立运行的 Linux 桌面监控副屏与双向虚拟音频外设（PipeWire 虚拟麦克风 / 扬声器），并附带 **KDE Plasma 6** 面板控制插件。
+**把闲置 Android 手机压榨到极致：Linux 桌面实时监控副屏 · 双向虚拟音频 · 虚拟摄像头 · 桌面中控台 · KDE 通知镜像**
 
-## 特性
+[![CI](https://github.com/gonwe/deskpulse/actions/workflows/ci.yml/badge.svg)](https://github.com/gonwe/deskpulse/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/gonwe/deskpulse?include_prereleases&label=Release&color=f6ad62)](https://github.com/gonwe/deskpulse/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-62dfbf.svg)](LICENSE)
+[![Go](https://img.shields.io/badge/Go-1.22%2B-00ADD8?logo=go&logoColor=white)](daemon/go.mod)
+[![Android](https://img.shields.io/badge/Android-9.0%2B%20(API%2028)-3DDC84?logo=android&logoColor=white)](android/)
+[![KDE Plasma 6](https://img.shields.io/badge/KDE-Plasma%206-1D99F3?logo=kde&logoColor=white)](kde-plasmoid/)
 
-- **完全独立运行**：Go 单二进制守护进程（零 CGo、不依赖 GTK/Electron），低内存、低 CPU。
-- **原生系统托盘与内嵌设置面板**：
-  - 基于 Linux `StatusNotifierItem` + `DBusMenu`（纯 Go D-Bus 实现），自动兼容 KDE Plasma 6、GNOME（AppIndicator）、Waybar、XFCE 等桌面环境。
-  - 托盘图标随状态实时变色（绿色已连接 / 琥珀色待机 / 灰色停用）；右键菜单可直接查看状态、唤醒手机、切换模式/显示主题、打开设置面板或安全退出服务。
-  - 服务端内嵌完整可视化 Web 设置与状态面板（`http://127.0.0.1:15955/`），左键托盘图标或运行 `deskpulse settings` 自动以独立弹窗打开，支持可视化配置城市天气、ADB 设备、AI 额度模块、局域网配对 Token 及关闭服务。
-- **实时硬件与进程遥测**：
-  - CPU 占用与温度（自动读取 `k10temp` / `coretemp` / `zenpower` / `acpitz`）
-  - GPU 占用、温度与功耗（支持 NVIDIA `nvidia-smi` 与 AMD `amdgpu` sysfs）
-  - 内存占用、根分区磁盘、活跃物理网卡实时上下行速率、Ping 延迟、Top 9 CPU 进程排行
-  - Open-Meteo 天气与 EU AQI 空气质量（内置城市地理编码查询与本地缓存）
-  - **可选 AI 额度模块**：默认支持自动检测本地 `codex` / `agy` CLI 或自定义命令输出 JSON；关闭后自动切换为系统磁盘/延迟卡片。
-- **三种启动与连接方式**：
-  - **USB (ADB)**：自动建立 `adb reverse` 隧道并唤醒拉起仪表盘，自动注入并持久化配对 Token。
-  - **手机桌面图标手动打开**：拥有独立桌面入口与自动重连界面，切回桌面或锁屏后再点开即可秒连。
-  - **局域网 Wi-Fi 直连**：不依赖无线 ADB，输入电脑局域网 IP + 32 位 Token 即可直接连接。
-- **多皮肤、多字体与双页定时轮播**：
-  - **4 套面板皮肤**：「极简 / 工控 HMI（工程网格+45°切角）/ EVA NERV（蜂窝背景+警戒斜纹）/ 矩阵终端（CRT 扫描线+终端角标）」。
-  - **3 套完整中英字体**：「默认 / EVA（Anton + Eva-Ming-SC Heavy）/ 工控（Chakra Petch + Share Tech Mono + 站酷庆科黄油体）」，全部采用 SIL OFL 开源协议。
-  - **三页流畅滑动 + 迷你桌面中控（Stream Deck）**：
-  - **第 1 页（总览）**：大时钟与农历、矢量天气与空气质量、存储占用、可选 AI 额度、Top 9 CPU 进程、CPU/GPU 活跃核数与波形告警。
-  - **第 2 页（深度监控）**：CPU 逐核负载柱图、Top 8 内存进程、GPU 频率/显存/风扇与 6 路温度传感器、磁盘 I/O、内存与 Swap、网络累计流量与 TCP 连接数。
-  - **第 3 页（桌面中控）**：原生 D-Bus MPRIS 媒体控制（切歌/暂停）、主音量调节、手机虚拟摄像头控制、截屏/静音/息屏/锁屏及自定义宏按钮。
-  - 支持 `180ms` 滑动过渡动画、定时自动轮播（默认 30 分钟展示第 2 页 60 秒后返回）、分时段自动夜间模式与 OLED 微位移防烧屏。
-- **全套外设复用（麦克风 + 扬声器 + 虚拟摄像头）**：
-  - PipeWire 虚拟麦克风（`DeskPulse_Phone_Mic`）与虚拟扬声器（`DeskPulse_Phone_Speaker`）。
-  - **手机虚拟摄像头**：720P MJPEG 实时推流（支持前/后置镜头切换），自带 `http://127.0.0.1:15955/api/cam.mjpg` 预览流；运行 `./scripts/setup-vcam.sh` 加载 `v4l2loopback` 后自动对接 `/dev/videoX`，Chrome / OBS / 微信 / Zoom 直接当电脑摄像头使用。
-- **KDE Plasma 6 面板插件**：
-  - 面板栏实时显示手机连接方式（USB / LAN）、电量及音频状态
-  - 弹窗一键唤醒手机仪表盘、切换连接模式（自动 / 仅 USB / 仅无线 / 停用）、远程切换手机显示主题（标准 / 护眼 / 夜间）、一键复制局域网 IP 与 Token，并内置城市天气与模块开关设置页。
+简体中文 | [English](README.en.md)
+
+<br>
+
+<img src="docs/screenshots/page1-industrial.png" alt="DeskPulse Industrial HMI Overview" width="92%" />
+
+</div>
 
 ---
 
-## 仓库结构
+## 为什么做 DeskPulse？
 
-```text
-deskpulse/
-├── daemon/          # Go 服务端守护进程 + CLI（零外部依赖）
-├── android/         # 标准 Gradle Android 客户端（Java 17, minSdk 28, targetSdk 35）
-├── kde-plasmoid/    # KDE Plasma 6 托盘/面板插件（QML6 + Kirigami）
-├── scripts/         # systemd --user 服务文件与一键安装/卸载脚本
-└── .github/         # GitHub Actions CI（自动编译 Go、Android APK 与 Plasmoid）
+抽屉里那台吃灰的旧 Android 手机，其实同时拥有 **高刷屏幕 + 麦克风 + 扬声器 + 高清摄像头 + 触控面板**。  
+**DeskPulse** 用一个**零 CGo、零 Electron、仅依赖 `godbus`** 的轻量 Go 守护进程，把旧手机彻底变成 Linux 桌面的全能硬件扩展坞，并深度适配 **KDE Plasma 6**：
+
+| 能力模块 | 说明 |
+| :--- | :--- |
+| **三页触控仪表盘** | 总览（时钟/农历/天气/AQI/存储/AI 额度/Top 进程）· 深度监控（逐核 CPU/内存榜/6 路温度/磁盘 I/O/Swap/网络）· 桌面中控（MPRIS 切歌/主音量/摄像头/自定义宏） |
+| **4 套皮肤 × 3 套完整中英字体** | 极简 / 工控 HMI / EVA NERV / 矩阵终端；内置 SIL OFL 开源字体（EVA 明朝、站酷庆科黄油体、Chakra Petch、Share Tech Mono、Anton） |
+| **KDE 桌面通知实时提醒** | 纯 Go 监听 D-Bus `org.freedesktop.Notifications`，微信/邮件/系统通知毫秒级弹到手机顶部，支持轻提示音/震动、未读角标、通知记录抽屉与 KDE 勿扰联动 |
+| **PipeWire 双向虚拟音频** | 48 kHz 虚拟麦克风（远场语音拾音通路 + `0.5×~6.0×` 防爆音软限幅增益）+ 虚拟扬声器，可直接用于 `hex` 语音输入、会议与日常播放 |
+| **手机虚拟摄像头** | 720P MJPEG 前/后置镜头推流，自带 HTTP 预览流；配合 `v4l2loopback` 自动挂载为 `/dev/videoX`，Chrome / OBS / 微信 / Zoom 直接调用 |
+| **原生托盘 + KDE 插件 + Web 预览** | 兼容 KDE Plasma 6 面板部件与全桌面 `StatusNotifierItem` 托盘，内嵌 Web 设置页与实时手机画面预览（`http://127.0.0.1:15955/`） |
+| **三种无缝连接方式** | USB ADB 即插即连（自动注入 Token）、手机桌面图标独立启动秒连、局域网 Wi-Fi 直连（不依赖无线 ADB） |
+| **护眼与防烧屏设计** | 标准/护眼/夜间三档调光、分时段自动夜间模式、定时自动切页轮播、OLED 微位移像素偏移 |
+
+---
+
+## 实机预览
+
+<table>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/page1-eva.png" alt="EVA NERV Skin" width="100%" /><br/>
+      <sub><b>第 1 页 · 总览（EVA NERV 皮肤 + EVA 明朝字体）</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/page2-deepdive.png" alt="Deep Dive Page 2" width="100%" /><br/>
+      <sub><b>第 2 页 · 深度硬件监控（逐核 CPU / 内存榜 / 6 路传感器 / 磁盘与网络）</b></sub>
+    </td>
+  </tr>
+  <tr>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/page3-deck.png" alt="Desktop Deck Page 3" width="100%" /><br/>
+      <sub><b>第 3 页 · 桌面中控台（MPRIS 媒体 / 音量 / 虚拟摄像头 / 快捷宏）</b></sub>
+    </td>
+    <td align="center" width="50%">
+      <img src="docs/screenshots/notification-banner.png" alt="KDE Notification Banner" width="100%" /><br/>
+      <sub><b>KDE 桌面通知实时提醒（顶部滑出横幅 + 倒计时条 + 通知记录抽屉）</b></sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 架构概览
+
+```mermaid
+flowchart LR
+  subgraph Linux["Linux 桌面主机"]
+    Sys["/proc · hwmon · NVIDIA/AMD GPU"] --> Daemon
+    DBus["D-Bus (KDE 通知 / MPRIS / 托盘)"] <--> Daemon
+    PW["PipeWire 虚拟麦克风 / 扬声器"] <--> Daemon
+    V4L["v4l2loopback (/dev/videoX)"] <-- ffmpeg --> Daemon
+    Daemon["DeskPulse Go Daemon<br/>:15954 数据流 · :15955 控制/Web UI"]
+    Plasmoid["KDE Plasma 6 部件 / 系统托盘 / Web 设置"] <--> Daemon
+  end
+
+  subgraph Phone["Android 副屏客户端"]
+    UI["3 页 Canvas 仪表盘<br/>皮肤 · 字体 · 通知横幅"]
+    Audio["AudioRecord (VOICE_RECOGNITION)<br/>AudioTrack 48kHz PCM"]
+    Cam["Camera2 720P MJPEG"]
+  end
+
+  Daemon <== "USB ADB Reverse / LAN Wi-Fi<br/>(32-hex Token 认证)" ==> UI
+  Daemon <== "PCM 48kHz" ==> Audio
+  Daemon <== "MJPEG" ==> Cam
 ```
 
 ---
 
 ## 快速开始
 
-### 一行命令安装（推荐）
+### 1. 一行命令安装服务端（推荐）
 
-在 Ubuntu 22.04 / 24.04 / 26.04、Debian 12 / 13、deepin 23 / 25、UOS V25、Arch Linux（及衍生版）、Fedora、openSUSE Tumbleweed 上，在终端里运行：
+支持 **Ubuntu 22.04 / 24.04 / 26.04、Debian 12 / 13、deepin 23 / 25、UOS V25、Arch Linux / CachyOS / Manjaro、Fedora、openSUSE Tumbleweed**：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gonwe/deskpulse/main/install.sh | bash
 ```
 
 安装脚本会自动完成：
-1. 按发行版自动补全缺失的运行依赖（`adb`、`pipewire` / `pw-cat`、`curl`、`unzip`；可加 `--skip-deps` 跳过）。
-2. 优先从最新 GitHub Release 下载对应架构（`amd64` / `arm64`）预编译单二进制、Android APK 与 KDE 部件；若尚未发布 Release 则自动回退源码编译。
-3. **KDE 深度适配**：
-   - **KDE Plasma 6**：自动通过 `kpackagetool6` 安装/升级 **DeskPulse** 面板部件并刷新 `kbuildsycoca6` 菜单缓存；右键桌面面板 → **添加或管理部件** → 搜索 **DeskPulse** 即可拖入面板。
-   - **KDE Plasma 5 / GNOME / Hyprland / XFCE**：自动跳过 Plasma 6 部件，原生 **StatusNotifierItem 系统托盘图标** 与 **内嵌 Web 设置弹窗** 照常完整可用。
-4. 安装并启动 `systemd --user` 服务（`deskpulse.service`）与桌面应用菜单入口。
+1. 按当前发行版自动安装缺失的运行依赖（`adb`、`pipewire` / `pw-cat`、`curl`、`unzip`；如需跳过可追加 `-s -- --skip-deps`）。
+2. 优先拉取最新 GitHub Release 对应架构（`amd64` / `arm64`）预编译单二进制、Android APK 与 KDE 部件；若无对应 Release 自动回退源码编译。
+3. **KDE 与多桌面自动适配**：
+   - **KDE Plasma 6**：自动通过 `kpackagetool6` 安装/升级 **DeskPulse** 面板部件并刷新菜单缓存；右键桌面面板 → **添加或管理部件** → 搜索 **DeskPulse** 即可拖入面板。
+   - **KDE Plasma 5 / GNOME / Hyprland / XFCE**：自动跳过 Plasma 6 部件，原生 **StatusNotifierItem 系统托盘图标** 与 **内嵌 Web 设置弹窗** 完整可用。
+4. 自动注册并启动 `systemd --user` 后台服务（`deskpulse.service`，开机自启）。
 
-一行命令卸载（保留 `~/.config/deskpulse` 用户配置）：
+> **一键卸载**（默认保留 `~/.config/deskpulse` 配置文件）：
+> ```bash
+> curl -fsSL https://raw.githubusercontent.com/gonwe/deskpulse/main/install.sh | bash -s -- --uninstall
+> ```
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/gonwe/deskpulse/main/install.sh | bash -s -- --uninstall
-```
+### 2. 安装 Android 客户端
 
-### 从源码本地安装
+手机开启 **USB 调试** 并连接电脑后，任选一种方式安装 APK：
 
-```bash
-git clone https://github.com/gonwe/deskpulse.git
-cd deskpulse
-./install.sh --local
-```
+- **方式 A（推荐）**：直接从 [GitHub Releases](https://github.com/gonwe/deskpulse/releases) 或 [Actions 产物](https://github.com/gonwe/deskpulse/actions) 下载 `deskpulse-debug.apk` 并安装：
+  ```bash
+  adb install -r deskpulse-debug.apk
+  ```
+- **方式 B（从源码构建）**：
+  ```bash
+  cd android && gradle assembleDebug
+  adb install -r app/build/outputs/apk/debug/app-debug.apk
+  ```
+  或无 Gradle 时使用独立 Android SDK 35 脚本：`./scripts/build-apk-sdk.sh --install`
 
-常用命令行：
+安装后，插着 USB 会自动建立 `adb reverse` 隧道并注入配对 Token，运行 `deskpulse launch` 或在托盘点击 **唤醒手机仪表盘** 即可点亮。  
+如需 **纯局域网 Wi-Fi 直连**，在手机端点击底部 Wi-Fi 图标，填入 `deskpulse status`（或 Web 设置页）中显示的局域网 IP 和 32 位 Token 即可。
 
-```bash
-deskpulse status               # 查看在线状态、局域网 IP 与配对 Token
-deskpulse settings             # 打开可视化设置与状态弹窗（支持所有桌面环境）
-deskpulse launch               # 立即唤醒并拉起手机端仪表盘
-deskpulse mode auto            # 切换模式: auto | usb | wifi | off
-deskpulse light 1              # 远程切换显示模式: 0=标准, 1=护眼, 2=夜间
-deskpulse font 1               # 远程切换字体风格: 0=默认, 1=EVA, 2=工控
-deskpulse skin 1               # 远程切换面板皮肤: 0=极简, 1=工控, 2=EVA, 3=矩阵
-deskpulse preset industrial    # 一键应用风格预设: minimal | industrial | eva | matrix
-deskpulse page 2               # 远程切页: 0=总览, 1=深度监控, 2=桌面中控
-deskpulse camera front         # 远程控制手机摄像头: on | off | front | back
-deskpulse rotate 30 60         # 设置每 30 分钟切第2页停留 60 秒（rotate off 关闭）
-deskpulse city 成都            # 搜索城市并更新天气坐标
-deskpulse token rotate         # 轮换 32 位配对 Token
-deskpulse quit                 # 优雅关闭后台服务
-```
+### 3. 启用系统虚拟摄像头（可选）
 
-### 2. 编译与安装 Android 客户端
-
-使用标准 Gradle（JDK 17 + Android SDK 35）：
+即使不装任何内核模块，开启手机摄像头后即可在 `http://127.0.0.1:15955/api/cam.mjpg` 或 Web 设置页直接查看 720P 实时画面。  
+如需让 Chrome / OBS / 微信 / Zoom 直接识别为系统摄像头（`/dev/videoX`），运行一次辅助脚本加载 `v4l2loopback`（需已安装 `ffmpeg` 和 `v4l2loopback`）：
 
 ```bash
-cd android
-gradle assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+./scripts/setup-vcam.sh
 ```
-
-也可以直接从 GitHub Actions 的 `deskpulse-android-apk` 产物中下载 APK 安装。
 
 ---
 
-## 配置说明
+## 常用命令行（CLI）
 
-配置文件位于 `~/.config/deskpulse/config.json`（首次启动自动生成随机 32 位 Token）：
+```bash
+deskpulse status                        # 查看在线状态、局域网 IP 与配对 Token
+deskpulse settings                      # 打开可视化设置与手机实时预览窗口
+deskpulse launch                        # 通过 ADB 唤醒并拉起手机仪表盘
+deskpulse mode <auto|usb|wifi|off>      # 切换连接模式
+deskpulse preset <minimal|industrial|eva|matrix>  # 一键切换完整风格预设（皮肤+字体+主题）
+deskpulse skin <0|1|2|3>                # 切换面板皮肤: 0=极简, 1=工控, 2=EVA, 3=矩阵
+deskpulse font <0|1|2>                  # 切换字体风格: 0=默认, 1=EVA, 2=工控
+deskpulse light <0|1|2>                 # 切换显示模式: 0=标准, 1=护眼, 2=夜间
+deskpulse page <0|1|2>                  # 远程切页: 0=总览, 1=深度监控, 2=桌面中控
+deskpulse camera <on|off|front|back>    # 远程开关手机虚拟摄像头或切换前后镜头
+deskpulse mic-gain <0.5..6.0>           # 实时调节麦克风软件增益（默认 2.5x，含软限幅）
+deskpulse notify-test [标题] [内容]     # 发送一条测试桌面通知到手机
+deskpulse rotate <off | min sec>        # 定时切页轮播（例如 rotate 30 60 表示每 30 分钟展示第 2 页 60 秒）
+deskpulse city <城市名>                 # 搜索城市并更新天气与 AQI 坐标
+deskpulse token [show|rotate]           # 查看或轮换 32 位配对 Token
+deskpulse quit                          # 优雅停止后台服务
+```
+
+---
+
+## 配置文件说明
+
+配置文件位于 `~/.config/deskpulse/config.json`（首次启动自动生成随机 Token，几乎所有选项都可在 Web 设置页可视化修改并热生效）：
 
 ```json
 {
@@ -129,6 +182,8 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
   "host_label": "",
   "net_interface": "",
   "ping_host": "223.5.5.5",
+  "camera_device": "",
+  "mic_gain": 2.5,
   "weather": {
     "enabled": true,
     "city": "成都",
@@ -141,17 +196,116 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
     "secondary": "antigravity",
     "command": "",
     "refresh_sec": 60
-  }
+  },
+  "auto_rotate": {
+    "enabled": true,
+    "interval_min": 30,
+    "stay_sec": 60
+  },
+  "night_schedule": {
+    "enabled": false,
+    "start": "22:00",
+    "end": "07:30",
+    "day_light": 1
+  },
+  "notify": {
+    "enabled": true,
+    "sound": true,
+    "display_sec": 8,
+    "min_urgency": 0,
+    "respect_dnd": true,
+    "ignore_apps": []
+  },
+  "macros": [
+    { "label": "打开终端", "command": "konsole" }
+  ]
 }
 ```
 
-- `device_serial` 留空时自动匹配第一台接入的 ADB 设备；多台手机时可填写指定序列号。
-- `quota.primary` 设为 `"command"` 时，可配置 `quota.command` 执行任意脚本并输出 `{"label":"MYAI","window":"剩余","remaining":80,"resets_at":0}`。
+- **自定义 AI 额度脚本**：将 `quota.primary` 设为 `"command"`，并配置 `quota.command` 输出单行 JSON：`{"label":"MYAI","window":"剩余额度","remaining":80,"resets_at":0}`。
+- **自定义第 3 页桌面宏**：在 `macros` 数组中配置最多 4 个 `{ "label", "command" }` 即可替换默认快捷按钮。
 
 ---
 
-## 开源与安全
+## 仓库结构
 
-- 本项目不包含任何设备序列号、密钥或签名证书；本地签名文件已在 `.gitignore` 中排除。
-- 协议认证采用常量时间比对（`subtle.ConstantTimeCompare`），控制 API 仅绑定 `127.0.0.1`。
-- License: [MIT](LICENSE)
+```text
+deskpulse/
+├── daemon/                    # 纯 Go 守护进程 + CLI（零 CGo，仅依赖 godbus/dbus/v5）
+│   ├── cmd/deskpulse/         # CLI 与主服务入口
+│   └── internal/
+│       ├── adb/               # USB/Wi-Fi ADB 隧道管理与自动唤醒
+│       ├── audio/             # PipeWire 双向 PCM 音频桥 + 软限幅增益
+│       ├── camera/            # MJPEG 接收、HTTP 预览流与 v4l2loopback 推流
+│       ├── config/            # 配置持久化与热更新
+│       ├── control/           # MPRIS 媒体控制、音量与桌面快捷动作
+│       ├── metrics/           # CPU/GPU/传感器/磁盘/网络/天气/AQI/AI 额度采集
+│       ├── notify/            # D-Bus KDE / freedesktop 桌面通知监听与过滤
+│       ├── server/            # TCP 实时推送流、本地 HTTP API 与内嵌 Web 设置页
+│       └── tray/              # Linux StatusNotifierItem + DBusMenu 原生托盘
+├── android/                   # 标准 Gradle Android 客户端（Java 17, minSdk 28, targetSdk 35）
+├── kde-plasmoid/              # KDE Plasma 6 面板部件（QML6 + Kirigami）
+├── scripts/                   # systemd 服务单元、虚拟摄像头配置与本地编译脚本
+├── docs/screenshots/          # 实机截图
+├── install.sh                 # 跨发行版一行命令安装/卸载脚本
+└── .github/workflows/         # GitHub Actions CI & Release 自动化构建
+```
+
+---
+
+## 从源码构建
+
+```bash
+git clone https://github.com/gonwe/deskpulse.git
+cd deskpulse
+
+# 1. 运行单元测试并从本地源码安装（自动安装二进制、systemd 服务与 KDE Plasma 6 部件）
+(cd daemon && go test -v ./...)
+./install.sh --local
+
+# 2. 编译并安装 Android APK（需要 JDK 17 + Android SDK 35）
+(cd android && gradle assembleDebug)
+adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+---
+
+## 常见问题（FAQ）
+
+<details>
+<summary><b>1. 手机当桌面麦克风时，如何调节收音大小？</b></summary>
+
+DeskPulse 手机端采用 `VOICE_RECOGNITION` 远场拾音通路，服务端默认叠加 `2.5×`（约 `+8 dB`）带 `tanh` 软限幅的增益，防止大声说话削波破音。  
+可在 **Web 设置页** 拖动「麦克风增益」滑块（`0.5×~6.0×`）并观察实时 `dBFS` 电平，或直接运行 `deskpulse mic-gain 3.0`。
+</details>
+
+<details>
+<summary><b>2. KDE 开启「勿扰模式」后手机还会弹窗提醒吗？</b></summary>
+
+默认开启 `respect_dnd: true`：当 KDE 处于勿扰模式（`org.freedesktop.Notifications.Inhibited == true`）时，普通与低优先级通知会自动暂停转发，仅紧急通知放行。手机切到「夜间」显示模式时也会自动关闭提示音与震动。
+</details>
+
+<details>
+<summary><b>3. 长期亮屏会不会烧屏？</b></summary>
+
+DeskPulse 内置四重防烧屏保护：
+1. 每 5 分钟触发一次不易察觉的像素微位移（OLED Pixel Shift）；
+2. 定时自动切页轮播（默认每 30 分钟切到第 2 页停留 60 秒后返回）；
+3. 三档低亮配色（护眼 / 夜间）+ 分时段自动夜间模式；
+4. 纯深色低像素占比设计。
+</details>
+
+<details>
+<summary><b>4. 非 KDE 桌面（GNOME / Hyprland / XFCE）能用吗？</b></summary>
+
+完全可以。安装脚本会自动跳过 KDE Plasma 6 面板部件；系统托盘（`StatusNotifierItem`）、内嵌 Web 设置与手机预览页（`http://127.0.0.1:15955/`）、D-Bus 桌面通知转发、PipeWire 虚拟音视频和 CLI 在主流 Linux 桌面均可正常工作。
+</details>
+
+---
+
+## 安全、字体声明与开源协议
+
+- **安全设计**：代码库不含任何个人设备序列号、密钥或签名证书；TCP 数据流认证采用常量时间比对（`subtle.ConstantTimeCompare`）；HTTP 控制 API 仅监听 `127.0.0.1`。
+- **内置开源字体**（均遵循 **SIL Open Font License 1.1**，详见 [OFL.txt](android/app/src/main/assets/fonts/OFL.txt)）：
+  - [Anton](https://fonts.google.com/specimen/Anton) · [Chakra Petch](https://fonts.google.com/specimen/Chakra+Petch) · [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) · [ZCOOL QingKe HuangYou（站酷庆科黄油体）](https://fonts.google.com/specimen/ZCOOL+QingKe+HuangYou) · Eva-Ming-SC
+- **开源协议**：[MIT License](LICENSE)
