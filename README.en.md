@@ -86,10 +86,10 @@ curl -fsSL https://raw.githubusercontent.com/gonwe/deskpulse/main/install.sh | b
 
 ### Android Client
 
-Install the APK from [GitHub Releases](https://github.com/gonwe/deskpulse/releases) (or build from source with `cd android && gradle assembleDebug`):
+Install `deskpulse-android.apk` from [GitHub Releases](https://github.com/gonwe/deskpulse/releases) (or build from source with `cd android && gradle assembleDebug`):
 
 ```bash
-adb install -r deskpulse-debug.apk
+adb install -r deskpulse-android.apk
 deskpulse launch
 ```
 

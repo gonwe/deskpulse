@@ -119,9 +119,9 @@ curl -fsSL https://raw.githubusercontent.com/gonwe/deskpulse/main/install.sh | b
 
 手机开启 **USB 调试** 并连接电脑后，任选一种方式安装 APK：
 
-- **方式 A（推荐）**：直接从 [GitHub Releases](https://github.com/gonwe/deskpulse/releases) 或 [Actions 产物](https://github.com/gonwe/deskpulse/actions) 下载 `deskpulse-debug.apk` 并安装：
+- **方式 A（推荐）**：直接从 [GitHub Releases](https://github.com/gonwe/deskpulse/releases) 下载 `deskpulse-android.apk` 并安装：
   ```bash
-  adb install -r deskpulse-debug.apk
+  adb install -r deskpulse-android.apk
   ```
 - **方式 B（从源码构建）**：
   ```bash
