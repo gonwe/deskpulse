@@ -131,9 +131,9 @@ func Default() Config {
 		MicGain:     2.5,
 		Weather: WeatherConfig{
 			Enabled: true,
-			City:    "成都",
-			Lat:     30.6586,
-			Lon:     104.0648,
+			City:    "北京",
+			Lat:     39.9042,
+			Lon:     116.4074,
 		},
 		Quota: QuotaConfig{
 			Enabled:    true,

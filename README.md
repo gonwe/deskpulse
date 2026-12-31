@@ -186,9 +186,9 @@ deskpulse quit                          # 优雅停止后台服务
   "mic_gain": 2.5,
   "weather": {
     "enabled": true,
-    "city": "成都",
-    "lat": 30.6586,
-    "lon": 104.0648
+    "city": "北京",
+    "lat": 39.9042,
+    "lon": 116.4074
   },
   "quota": {
     "enabled": true,

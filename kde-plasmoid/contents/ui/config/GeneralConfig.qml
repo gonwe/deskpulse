@@ -130,7 +130,7 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: "天气城市："
             QQC2.TextField {
                 id: cityField
-                placeholderText: "例如：成都 / Shanghai"
+                placeholderText: "例如：北京 / Shanghai"
             }
             QQC2.Button {
                 text: "查坐标"
